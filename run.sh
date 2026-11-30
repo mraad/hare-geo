@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: ./run.sh [rounds] [reps] [n_polygons...]   (defaults: 3 10 10000 100000)
-# Builds all six implementations, generates data, runs every round,
+# Builds all seven implementations, generates data, runs every round,
 # writes results.csv and exits non-zero if any checksum disagrees.
 set -euo pipefail
 cd "$(dirname "$0")"

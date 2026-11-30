@@ -1,0 +1,798 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hare-geo: Hare, Mojo, Rust and GEOS on 2D geometry</title>
+<style>
+  :root { color-scheme: light dark; --fg: #191919; --fg2: #555; --bg: #fff; --line: #d0d0d0; --code: #f4f4f4; --warn: #fff4e0; --warnline: #f2a600; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg: #efefef; --fg2: #aaa; --bg: #191919; --line: #444; --code: #262626; --warn: #3a2e14; --warnline: #d28e05; }
+    figure img { background: #fff; border-radius: 4px; }
+  }
+  body { max-width: 900px; margin: 0 auto; padding: 1.5rem 1rem 4rem; font: 16px/1.55 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: var(--fg); background: var(--bg); }
+  h1 { font-size: 1.9rem; margin-bottom: 0.2rem; }
+  h2 { margin-top: 2.6rem; border-bottom: 1px solid var(--line); padding-bottom: 0.3rem; }
+  h3 { margin-top: 1.8rem; }
+  h4 { margin-top: 1.4rem; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
+  code { background: var(--code); padding: 0.05em 0.3em; border-radius: 3px; }
+  pre { background: var(--code); padding: 0.8rem 1rem; overflow-x: auto; border-radius: 4px; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; margin: 1rem 0; width: 100%; font-size: 0.93em; }
+  th, td { border: 1px solid var(--line); padding: 0.35rem 0.55rem; text-align: left; vertical-align: top; }
+  th { background: var(--code); }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  figure { margin: 1.5rem 0; }
+  figcaption { color: var(--fg2); font-size: 0.9em; margin-top: 0.4rem; }
+  .meta { color: var(--fg2); margin-top: 0; }
+  .notice, .warning, .caution { border-left: 4px solid var(--warnline); background: var(--warn); padding: 0.6rem 0.9rem; }
+  nav ol { columns: 2; }
+  @media (max-width: 640px) { nav ol { columns: 1; } }
+</style>
+</head>
+<body>
+
+<h1>hare-geo</h1>
+<p class="meta">Hare, Mojo, Rust and GEOS on 2D geometry. Last updated: 2026-11-30.</p>
+
+<p class="notice"><strong>This is an experiment.</strong> It is not a library for production use. The results apply to one machine and one synthetic data set.</p>
+
+<nav>
+<h2 id="contents">Contents</h2>
+<ol>
+  <li><a href="#overview">Overview</a></li>
+  <li><a href="#architecture">Architecture</a></li>
+  <li><a href="#requirements">Requirements</a></li>
+  <li><a href="#installation">Installation</a></li>
+  <li><a href="#configuration">Configuration</a></li>
+  <li><a href="#usage">Usage</a></li>
+  <li><a href="#results">Results</a></li>
+  <li><a href="#findings">Findings</a></li>
+  <li><a href="#troubleshooting">Troubleshooting</a></li>
+  <li><a href="#limits">Limits and next steps</a></li>
+  <li><a href="#survey">Language survey</a></li>
+  <li><a href="#reference">Reference</a></li>
+</ol>
+</nav>
+
+<!-- ============================================================ -->
+<h2 id="overview">1. Overview</h2>
+
+<p>The project measures one question: how do the Hare and Mojo languages perform on 2D geometry work, compared with Rust and with GEOS?</p>
+
+<p>The project has seven implementations of the same geometry operations. Each implementation reads the same data and prints the same checksums.</p>
+
+<table>
+  <thead><tr><th>Implementation</th><th>Language</th><th>Geometry engine</th></tr></thead>
+  <tbody>
+    <tr><td><code>rust-geo</code></td><td>Rust</td><td><code>geo</code> 0.33 crate. Pure Rust.</td></tr>
+    <tr><td><code>rust-geos</code></td><td>Rust</td><td><code>geos</code> 11.3 crate → GEOS C library 3.15.1.</td></tr>
+    <tr><td><code>hare-geos</code></td><td>Hare</td><td>Hare binding in <code>geos/</code> → GEOS C library 3.15.1.</td></tr>
+    <tr><td><code>hare-native</code></td><td>Hare</td><td>Native port in <code>native/</code>. Pure Hare.</td></tr>
+    <tr><td><code>mojo-native</code></td><td>Mojo</td><td>Native port in <code>mojo/</code>. Pure Mojo. Default build: bounds checks on.</td></tr>
+    <tr><td><code>mojo-unchecked</code></td><td>Mojo</td><td>The same code as <code>mojo-native</code>. Built with <code>-D ASSERT=none</code>: bounds checks off.</td></tr>
+    <tr><td><code>mojo-simd</code></td><td>Mojo</td><td>SIMD versions of area and point in polygon. Default build.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="main-results">1.1 Main results</h3>
+<p>All ratios are for N = 100,000 polygons. A ratio is the time of one implementation divided by the time of the reference.</p>
+<ol>
+  <li>The Hare binding to GEOS adds almost no cost. It runs at the same speed as the Rust binding.</li>
+  <li>The Rust <code>geo</code> crate is faster than GEOS for most operations. GEOS is faster only for buffer.</li>
+  <li>Native Hare takes 1.0× to 2.4× the Rust time for simple floating-point loops. It takes 6.9× to 15× for generic or byte-level code.</li>
+  <li>Native Mojo with the default bounds checks takes 1.1× to 1.4× the Rust time for centroid, convex hull and point in polygon. Load takes 1.8×. Area takes 3.0×.</li>
+  <li>Without bounds checks, native Mojo is faster than Rust for area, centroid and point in polygon (0.60× to 0.87×). The cause is less work for each vertex, not faster code.</li>
+  <li>SIMD Mojo is the fastest implementation for area (0.68× the Rust time) and point in polygon (0.56×).</li>
+  <li>Native Mojo is faster than GEOS for load, centroid, convex hull and point in polygon.</li>
+</ol>
+
+<h3 id="terms">1.2 Terms</h3>
+<table>
+  <thead><tr><th>Term</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>GEOS</td><td>A C++ library for 2D geometry. It supplies a C API, <code>libgeos_c</code>. PostGIS, QGIS and Shapely use it.</td></tr>
+    <tr><td><code>geo</code></td><td>The main pure-Rust geometry crate from the georust project.</td></tr>
+    <tr><td>Hare</td><td>A small systems programming language. It uses the qbe compiler backend. Version 0.26 is in use.</td></tr>
+    <tr><td>qbe</td><td>A small compiler backend. It does less optimization than LLVM. It does not make vector (SIMD) instructions.</td></tr>
+    <tr><td>Mojo</td><td>A systems programming language with Python syntax. The compiler checks ownership. It has no garbage collector. It compiles through MLIR and LLVM. Version 1.2.0 is in use.</td></tr>
+    <tr><td>SIMD</td><td>Single instruction, multiple data. One instruction does the same operation on several values. On Apple silicon, one NEON register holds two <code>f64</code> values.</td></tr>
+    <tr><td>Bounds check</td><td>A run-time test that an index is inside a list. Mojo does these tests by default. The build option <code>-D ASSERT=none</code> removes them.</td></tr>
+    <tr><td>Binding</td><td>Code that lets one language call a library written in a different language.</td></tr>
+    <tr><td>WKB</td><td>Well-Known Binary. A standard binary format for geometry.</td></tr>
+    <tr><td>Pass</td><td>One run of one operation over all polygons in the data set.</td></tr>
+    <tr><td>Round</td><td>One run of all implementations over one data set. <code>run.sh</code> does three rounds.</td></tr>
+    <tr><td>Checksum</td><td>One number from each pass, for example the sum of all areas. It shows that two implementations calculate the same result.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="scope">1.3 Scope</h3>
+<p>A full port of GEOS is not part of the experiment. GEOS has approximately 300,000 lines of C++. The experiment uses two smaller parts:</p>
+<ul>
+  <li><strong>Binding.</strong> Hare calls the GEOS C API for each operation. This part measures the cost of the binding.</li>
+  <li><strong>Native port.</strong> Five algorithms are written in Hare and in Mojo. This part measures the speed of each language. GEOS and Rust <code>geo</code> are the references.</li>
+</ul>
+<p>Mojo has no GEOS binding. The Hare results show that a binding costs almost nothing. A Mojo binding would measure GEOS again.</p>
+<p>The native ports do not have intersection or buffer. These operations need robust overlay algorithms. A port of these algorithms is a large task.</p>
+
+<!-- ============================================================ -->
+<h2 id="architecture">2. Architecture</h2>
+
+<figure>
+  <img src="img/architecture.svg" width="600" style="max-width:100%;height:auto" alt="Diagram. The data files feed the benchmark programs. rust-geo calls the geo crate. rust-geos calls the geos crate. hare-geos calls the Hare geos module. Both bindings call libgeos_c. hare-native calls the native Hare module. mojo-native calls the native Mojo module.">
+  <figcaption>Figure 1. All implementations read the same data files. Two implementations reach GEOS through a binding.</figcaption>
+</figure>
+
+<h3 id="components">2.1 Components</h3>
+<table>
+  <thead><tr><th>Component</th><th>Path</th><th>Function</th></tr></thead>
+  <tbody>
+    <tr><td>Data generator</td><td><code>rust/src/bin/gen.rs</code></td><td>Writes the polygon and point files from a fixed seed.</td></tr>
+    <tr><td>Rust benchmark</td><td><code>rust/src/bin/bench.rs</code></td><td>Runs <code>rust-geo</code> or <code>rust-geos</code>.</td></tr>
+    <tr><td>Hare GEOS binding</td><td><code>geos/</code></td><td>Declares and wraps the GEOS C API.</td></tr>
+    <tr><td>Hare native port</td><td><code>native/native.ha</code></td><td>Five native algorithms in Hare.</td></tr>
+    <tr><td>Hare benchmark</td><td><code>cmd/bench/main.ha</code></td><td>Runs <code>hare-geos</code> or <code>hare-native</code>.</td></tr>
+    <tr><td>Mojo native port</td><td><code>mojo/native.mojo</code></td><td>Five native algorithms in Mojo, and SIMD area and point in polygon.</td></tr>
+    <tr><td>Mojo benchmark</td><td><code>mojo/bench.mojo</code></td><td>Runs <code>mojo-native</code> and <code>mojo-simd</code>, or <code>mojo-unchecked</code>.</td></tr>
+    <tr><td>Run script</td><td><code>run.sh</code></td><td>Builds, generates data, runs all programs, compares checksums.</td></tr>
+    <tr><td>Figure script</td><td><code>docs/make_figures.py</code></td><td>Draws the SVG figures from <code>results.csv</code>.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="data-flow">2.2 Data flow</h3>
+<ol>
+  <li><code>run.sh</code> builds the Rust, Hare and Mojo programs.</li>
+  <li>If <code>data/&lt;N&gt;/polys.bin</code> does not exist, <code>run.sh</code> runs the generator.</li>
+  <li>Each benchmark program loads the data files into memory.</li>
+  <li>Each program runs each operation and prints one CSV row for each operation.</li>
+  <li><code>run.sh</code> adds the round number and writes all rows to <code>results.csv</code>.</li>
+  <li><code>run.sh</code> compares each checksum with the <code>rust-geos</code> checksum.</li>
+</ol>
+
+<h3 id="data">2.3 Data</h3>
+<ul>
+  <li><strong>Random numbers.</strong> SplitMix64 with seed 42. Each run makes the same data.</li>
+  <li><strong>Polygons.</strong> Each polygon is star-shaped and has 64 vertices. The generator sorts random angles around a center. This makes a ring with no self-intersections. The radius of each vertex is 0.5 to 1.0 units.</li>
+  <li><strong>Grid.</strong> Polygon <em>i</em> has its center at x = <em>i</em> mod 1000, y = 3 × (<em>i</em> div 1000). Polygon <em>i</em> and polygon <em>i</em>+1 overlap. The intersection operation always has work to do.</li>
+  <li><strong>Points.</strong> There are 1,000,000 points. Each polygon has its own points, at uniform random positions in its bounding box. The point count must be a multiple of the polygon count.</li>
+  <li><strong>Sizes.</strong> N = 10,000 polygons (100 points each) and N = 100,000 polygons (10 points each).</li>
+  <li><strong>File format.</strong> Each file is a sequence of records. Each record is a 4-byte little-endian length, then the WKB bytes. The WKB is little-endian Point (type 1) or single-ring Polygon (type 3).</li>
+</ul>
+
+<figure>
+  <img src="img/sample-data.svg" width="600" style="max-width:100%;height:auto" alt="Four overlapping star-shaped blue polygons. Dark points are inside their polygon. Gray points are outside.">
+  <figcaption>Figure 2. The first four polygons and their 100 test points each, from the N = 10,000 data set.</figcaption>
+</figure>
+
+<h3 id="operations">2.4 Operations</h3>
+<table>
+  <thead><tr><th>Operation</th><th>Function</th><th>Checksum</th><th>rust-geo, rust-geos, hare-geos</th><th>hare-native, mojo-native, mojo-unchecked</th><th>mojo-simd</th></tr></thead>
+  <tbody>
+    <tr><td>load</td><td>Reads all polygons from WKB.</td><td>polygon count</td><td>✔</td><td>✔</td><td>—</td></tr>
+    <tr><td>area</td><td>Calculates the area of each polygon.</td><td>sum of areas</td><td>✔</td><td>✔</td><td>✔</td></tr>
+    <tr><td>centroid</td><td>Calculates the centroid of each polygon.</td><td>sum of x + y</td><td>✔</td><td>✔</td><td>—</td></tr>
+    <tr><td>convex hull</td><td>Calculates the convex hull of each polygon.</td><td>sum of hull areas</td><td>✔</td><td>✔</td><td>—</td></tr>
+    <tr><td>point in polygon</td><td>Tests each point against its polygon.</td><td>count of points inside</td><td>✔</td><td>✔</td><td>✔</td></tr>
+    <tr><td>intersection</td><td>Intersects polygon <em>i</em> with polygon <em>i</em>+1.</td><td>sum of areas</td><td>✔</td><td>—</td><td>—</td></tr>
+    <tr><td>buffer 0.1</td><td>Buffers each polygon by 0.1 units.</td><td>sum of areas</td><td>✔</td><td>—</td><td>—</td></tr>
+  </tbody>
+</table>
+<p>The native ports use these algorithms:</p>
+<table>
+  <thead><tr><th>Algorithm</th><th>Method</th></tr></thead>
+  <tbody>
+    <tr><td>WKB read</td><td>Reads little-endian Point and single-ring Polygon records.</td></tr>
+    <tr><td>Area</td><td>Shoelace formula.</td></tr>
+    <tr><td>Centroid</td><td>Area-weighted formula. Coordinates are shifted to the first vertex for accuracy.</td></tr>
+    <tr><td>Convex hull</td><td>Andrew's monotone chain. The result is the hull area.</td></tr>
+    <tr><td>Point in polygon</td><td>Crossing-number (ray casting) test. A point on the boundary can go either way.</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>GEOS point in polygon uses a prepared geometry. This is the recommended GEOS method for repeated tests on one polygon.</li>
+  <li>GEOS buffer uses 8 segments for each quarter circle. The <code>geo</code> buffer uses its own arc approximation. Its areas are different by approximately 1 part in 50,000.</li>
+</ul>
+
+<h3 id="method">2.5 Method</h3>
+<p>The method is the same for each implementation:</p>
+<ol>
+  <li>The program loads the data files into memory.</li>
+  <li>The program does 2 warm-up passes of an operation.</li>
+  <li>The program does 10 timed passes of the operation.</li>
+  <li>The program records the median time and the minimum time.</li>
+  <li><code>run.sh</code> repeats steps 1 to 4 three times (three rounds).</li>
+  <li>The result tables show the median of the three round medians.</li>
+</ol>
+<ul>
+  <li>All programs use one thread.</li>
+  <li>Rust builds use <code>--release</code> with fat LTO and one codegen unit.</li>
+  <li>Hare builds use <code>hare build -R</code> (release mode).</li>
+  <li>Mojo builds use <code>mojo build</code>. The default optimization level is 3. The default target is the host CPU.</li>
+  <li>The Rust and Mojo <code>load</code> operations keep their result with <code>black_box</code> or <code>benchmark.keep</code>. This stops the optimizer from removing the parse.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="requirements">3. Requirements</h2>
+<table>
+  <thead><tr><th>Item</th><th>Requirement</th><th>Tested version</th></tr></thead>
+  <tbody>
+    <tr><td>Operating system</td><td>Linux on aarch64 or x86_64</td><td>Arch Linux ARM (aarch64) in an OrbStack virtual machine</td></tr>
+    <tr><td>Hare</td><td><code>hare</code>, <code>harec</code>, <code>qbe</code></td><td>hare 0.26.0.1, harec 0.26.0, qbe 1.3</td></tr>
+    <tr><td>C compiler</td><td><code>gcc</code>, for linking</td><td>Arch Linux <code>gcc</code></td></tr>
+    <tr><td>GEOS</td><td><code>libgeos_c</code></td><td>3.15.1</td></tr>
+    <tr><td>Rust</td><td>1.85 or later, with <code>cargo</code></td><td>1.100.0</td></tr>
+    <tr><td>Python</td><td>3.10 or later, for the Mojo package</td><td>3.14.10</td></tr>
+    <tr><td>Mojo</td><td>1.2 or later</td><td>1.2.0</td></tr>
+    <tr><td>Disk space</td><td>Approximately 3 GB</td><td>—</td></tr>
+  </tbody>
+</table>
+<p>Test machine: Apple-silicon Mac, OrbStack virtual machine, 15 CPUs, 31 GB of memory.</p>
+
+<!-- ============================================================ -->
+<h2 id="installation">4. Installation</h2>
+
+<h3 id="install-packages">4.1 Install the packages (Arch Linux)</h3>
+<ol>
+  <li>Install the system packages:
+<pre><code>sudo pacman -S hare geos rust pkgconf</code></pre></li>
+  <li>Make a Python virtual environment for Mojo:
+<pre><code>python3 -m venv ~/mojo-env</code></pre></li>
+  <li>Install Mojo in the virtual environment:
+<pre><code>~/mojo-env/bin/pip install mojo</code></pre></li>
+  <li>Make sure that Mojo runs:
+<pre><code>~/mojo-env/bin/mojo --version</code></pre>
+  The output shows <code>Mojo 1.2.0</code> or later.</li>
+</ol>
+
+<h3 id="get-code">4.2 Get the code</h3>
+<ol>
+  <li>Clone the repository:
+<pre><code>git clone https://github.com/mraad/hare-geo.git</code></pre></li>
+  <li>Go to the project directory:
+<pre><code>cd hare-geo</code></pre></li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="configuration">5. Configuration</h2>
+
+<h3 id="run-args">5.1 Arguments of run.sh</h3>
+<pre><code>./run.sh [rounds] [reps] [n_polygons...]</code></pre>
+<table>
+  <thead><tr><th>Argument</th><th>Type</th><th>Default</th><th>Effect</th></tr></thead>
+  <tbody>
+    <tr><td><code>rounds</code></td><td>integer</td><td>3</td><td>Number of rounds for each data size.</td></tr>
+    <tr><td><code>reps</code></td><td>integer</td><td>10</td><td>Number of timed passes for each operation.</td></tr>
+    <tr><td><code>n_polygons</code></td><td>one or more integers</td><td>10000 100000</td><td>Data sizes. Each size gets its own directory <code>data/&lt;N&gt;/</code>.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="env">5.2 Environment variables</h3>
+<table>
+  <thead><tr><th>Name</th><th>Default</th><th>Effect</th></tr></thead>
+  <tbody>
+    <tr><td><code>MOJO</code></td><td><code>$HOME/mojo-env/bin/mojo</code></td><td>Path of the Mojo compiler that <code>run.sh</code> uses.</td></tr>
+    <tr><td><code>LDFLAGS</code></td><td>set by <code>run.sh</code> to <code>-no-pie</code></td><td>Linker flags for <code>hare build</code>. Needed on Arch Linux. See <a href="#ts-pie">9.1</a>.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="constants">5.3 Fixed settings in the code</h3>
+<table>
+  <thead><tr><th>Setting</th><th>File</th><th>Value</th><th>Effect</th></tr></thead>
+  <tbody>
+    <tr><td><code>POINTS</code></td><td><code>run.sh</code></td><td>1000000</td><td>Total number of test points for each data size.</td></tr>
+    <tr><td><code>WARMUP</code></td><td>each benchmark program</td><td>2</td><td>Warm-up passes before the timed passes.</td></tr>
+    <tr><td><code>BUF</code></td><td><code>bench.rs</code>, <code>main.ha</code></td><td>0.1</td><td>Buffer distance in units.</td></tr>
+    <tr><td>Seed</td><td><code>gen.rs</code></td><td>42</td><td>SplitMix64 seed for the data.</td></tr>
+    <tr><td><code>VERTS</code>, <code>COLS</code></td><td><code>gen.rs</code></td><td>64, 1000</td><td>Vertices for each polygon; polygons in each grid row.</td></tr>
+    <tr><td><code>W_AREA</code></td><td><code>mojo/native.mojo</code></td><td>8</td><td>Edges in each SIMD step for <code>area_simd</code>.</td></tr>
+    <tr><td><code>W_PIP</code></td><td><code>mojo/native.mojo</code></td><td>4</td><td>Edges in each SIMD step for <code>contains_simd</code>.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="tolerance">5.4 Checksum tolerances</h3>
+<p><code>run.sh</code> compares each checksum with the <code>rust-geos</code> checksum for the same operation and size. The test uses the relative difference.</p>
+<table>
+  <thead><tr><th>Operation</th><th class="n">Tolerance (relative)</th></tr></thead>
+  <tbody>
+    <tr><td>All operations, except the two below</td><td class="n">1e-9</td></tr>
+    <tr><td>intersection</td><td class="n">1e-6</td></tr>
+    <tr><td>buffer, <code>rust-geo</code> only</td><td class="n">1e-3</td></tr>
+  </tbody>
+</table>
+
+<h3 id="builds">5.5 Build commands</h3>
+<p><code>run.sh</code> uses these build commands:</p>
+<pre><code>(cd rust &amp;&amp; cargo build --release -q)
+LDFLAGS=-no-pie hare build -R -lgeos_c -o bench-hare cmd/bench
+"$MOJO" build -I mojo -o bench-mojo mojo/bench.mojo
+"$MOJO" build -I mojo -D ASSERT=none -o bench-mojo-unchecked mojo/bench.mojo</code></pre>
+<ul>
+  <li><code>bench-mojo</code> keeps the bounds checks. It prints <code>mojo-native</code> and <code>mojo-simd</code> rows.</li>
+  <li><code>bench-mojo-unchecked</code> removes the bounds checks. It prints <code>mojo-unchecked</code> rows.</li>
+  <li>The Mojo program selects the name at compile time with <code>is_defined["ASSERT"]()</code>.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="usage">6. Usage</h2>
+
+<h3 id="tests">6.1 Run the tests</h3>
+<ol>
+  <li>Run the tests for the Hare binding:
+<pre><code>LDFLAGS=-no-pie hare test -lgeos_c geos</code></pre></li>
+  <li>Run the tests for the native Hare port:
+<pre><code>hare test native</code></pre></li>
+  <li>Run the Rust tests:
+<pre><code>(cd rust &amp;&amp; cargo test)</code></pre></li>
+  <li>Run the tests for the native Mojo port:
+<pre><code>~/mojo-env/bin/mojo run -I mojo mojo/test_native.mojo</code></pre>
+  The last line shows <code>all native tests pass</code>.</li>
+</ol>
+<p>The Mojo tests examine known areas, centroids, hulls and point-in-polygon results. They make sure that bad WKB raises an error. They compare the SIMD functions with the scalar functions on a 37-vertex star.</p>
+
+<h3 id="quick">6.2 Do a quick check</h3>
+<ol>
+  <li>Run 1 round with 3 passes and 1,000 polygons:
+<pre><code>./run.sh 1 3 1000</code></pre></li>
+  <li>Make sure that the last line is <code>all checksums agree</code>.</li>
+</ol>
+
+<p class="caution">Caution: each run of <code>run.sh</code> replaces <code>results.csv</code>. A quick check removes the results of the full benchmark.</p>
+
+<h3 id="full">6.3 Run the full benchmark</h3>
+<ol>
+  <li>Run the benchmark with the default settings (3 rounds, 10 passes, N = 10,000 and N = 100,000):
+<pre><code>./run.sh</code></pre>
+  The run takes approximately 1 hour.</li>
+  <li>Make sure that the last line is <code>all checksums agree</code>.</li>
+  <li>Examine the results in <code>results.csv</code>.</li>
+</ol>
+
+<h3 id="single">6.4 Run one program</h3>
+<p>Each benchmark program takes a data directory and a number of timed passes:</p>
+<pre><code>rust/target/release/gen 10000 1000000 data/10000
+rust/target/release/bench geo data/10000 10
+rust/target/release/bench geos data/10000 10
+./bench-hare geos data/10000 10
+./bench-hare native data/10000 10
+./bench-mojo data/10000 10
+./bench-mojo-unchecked data/10000 10</code></pre>
+<p>The generator needs an existing output directory.</p>
+
+<h3 id="output">6.5 Output format</h3>
+<p>Each program prints one CSV row for each operation:</p>
+<pre><code>impl,op,n,median_ms,min_ms,checksum
+mojo-simd,area,100000,1.928,1.919,175064.31219209416</code></pre>
+<p><code>run.sh</code> adds a <code>round</code> column at the start. The example row is from round 1 of the run in <a href="#results">7</a>.</p>
+<table>
+  <thead><tr><th>Column</th><th>Unit</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>round</code></td><td>—</td><td>Round number, from <code>run.sh</code>.</td></tr>
+    <tr><td><code>impl</code></td><td>—</td><td>Implementation name.</td></tr>
+    <tr><td><code>op</code></td><td>—</td><td>Operation: <code>load</code>, <code>area</code>, <code>centroid</code>, <code>hull</code>, <code>pip</code>, <code>intersection</code>, <code>buffer</code>.</td></tr>
+    <tr><td><code>n</code></td><td>polygons</td><td>Data size.</td></tr>
+    <tr><td><code>median_ms</code></td><td>ms</td><td>Median time of the timed passes.</td></tr>
+    <tr><td><code>min_ms</code></td><td>ms</td><td>Minimum time of the timed passes.</td></tr>
+    <tr><td><code>checksum</code></td><td>—</td><td>Result of the last pass. See <a href="#operations">2.4</a>.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="figures">6.6 Draw the figures</h3>
+<ol>
+  <li>Run the figure script with a data directory:
+<pre><code>python3 docs/make_figures.py data/10000</code></pre></li>
+</ol>
+<p>The script uses only the Python standard library. It reads <code>results.csv</code> and writes the SVG files to <code>docs/img/</code>. The data directory is used only for Figure 2.</p>
+
+<!-- ============================================================ -->
+<h2 id="results">7. Results</h2>
+<p>All seven implementations ran in the same <code>run.sh</code> run. All checksums agree. The raw data is in <code>results.csv</code>. Each value is the time in ms for one pass. Lower is better.</p>
+
+<figure>
+  <img src="img/timings.svg" width="600" style="max-width:100%;height:auto" alt="Dot plot on a log scale of time per pass for seven operations and seven implementations. rust-geos and hare-geos are at the same position for each operation. mojo-simd is the fastest for area and point in polygon.">
+  <figcaption>Figure 3. Time for one pass at N = 100,000, log scale. The two GEOS bindings are at the same position.</figcaption>
+</figure>
+
+<h3 id="r10k">7.1 N = 10,000 polygons</h3>
+<table>
+  <thead><tr><th>Operation (ms)</th><th class="n">rust-geo</th><th class="n">rust-geos</th><th class="n">hare-geos</th><th class="n">hare-native</th><th class="n">mojo-native</th><th class="n">mojo-unchecked</th><th class="n">mojo-simd</th></tr></thead>
+  <tbody>
+    <tr><td>load (WKB)</td><td class="n">0.38</td><td class="n">6.66</td><td class="n">6.78</td><td class="n">8.35</td><td class="n">0.75</td><td class="n">0.75</td><td class="n">—</td></tr>
+    <tr><td>area</td><td class="n">0.30</td><td class="n">0.36</td><td class="n">0.40</td><td class="n">0.68</td><td class="n">0.86</td><td class="n">0.24</td><td class="n">0.19</td></tr>
+    <tr><td>centroid</td><td class="n">0.76</td><td class="n">7.38</td><td class="n">6.88</td><td class="n">0.76</td><td class="n">0.87</td><td class="n">0.46</td><td class="n">—</td></tr>
+    <tr><td>convex hull</td><td class="n">14.4</td><td class="n">42.0</td><td class="n">40.7</td><td class="n">96.8</td><td class="n">18.6</td><td class="n">15.9</td><td class="n">—</td></tr>
+    <tr><td>point in polygon</td><td class="n">74.8</td><td class="n">114</td><td class="n">114</td><td class="n">133</td><td class="n">95.4</td><td class="n">50.4</td><td class="n">41.1</td></tr>
+    <tr><td>intersection</td><td class="n">239</td><td class="n">610</td><td class="n">619</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td class="n">—</td></tr>
+    <tr><td>buffer 0.1</td><td class="n">1200</td><td class="n">990</td><td class="n">984</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td class="n">—</td></tr>
+  </tbody>
+</table>
+
+<h3 id="r100k">7.2 N = 100,000 polygons</h3>
+<table>
+  <thead><tr><th>Operation (ms)</th><th class="n">rust-geo</th><th class="n">rust-geos</th><th class="n">hare-geos</th><th class="n">hare-native</th><th class="n">mojo-native</th><th class="n">mojo-unchecked</th><th class="n">mojo-simd</th></tr></thead>
+  <tbody>
+    <tr><td>load (WKB)</td><td class="n">5.50</td><td class="n">74.2</td><td class="n">72.7</td><td class="n">82.8</td><td class="n">9.60</td><td class="n">8.66</td><td class="n">—</td></tr>
+    <tr><td>area</td><td class="n">2.86</td><td class="n">3.69</td><td class="n">4.12</td><td class="n">6.79</td><td class="n">8.52</td><td class="n">2.48</td><td class="n">1.93</td></tr>
+    <tr><td>centroid</td><td class="n">7.51</td><td class="n">69.2</td><td class="n">70.3</td><td class="n">7.57</td><td class="n">8.56</td><td class="n">4.48</td><td class="n">—</td></tr>
+    <tr><td>convex hull</td><td class="n">140</td><td class="n">411</td><td class="n">415</td><td class="n">962</td><td class="n">185</td><td class="n">155</td><td class="n">—</td></tr>
+    <tr><td>point in polygon</td><td class="n">71.8</td><td class="n">269</td><td class="n">271</td><td class="n">132</td><td class="n">98.4</td><td class="n">53.8</td><td class="n">40.5</td></tr>
+    <tr><td>intersection</td><td class="n">2319</td><td class="n">6186</td><td class="n">6016</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td class="n">—</td></tr>
+    <tr><td>buffer 0.1</td><td class="n">12022</td><td class="n">9831</td><td class="n">9641</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td class="n">—</td></tr>
+  </tbody>
+</table>
+
+<h3 id="ratios-hare">7.3 Ratios: Hare</h3>
+<figure>
+  <img src="img/ratios.svg" width="600" style="max-width:100%;height:auto" alt="Two panels. Panel A: hare-geos time divided by rust-geos time is between 0.97 and 1.11 for all seven operations. Panel B: hare-native time divided by rust-geo time is between 1.01 for centroid and 15.06 for load.">
+  <figcaption>Figure 4. Panel A: the binding cost (hare-geos ÷ rust-geos). Panel B: native Hare ÷ native Rust. 1× is the same speed.</figcaption>
+</figure>
+
+<h3 id="ratios-mojo">7.4 Ratios: Mojo</h3>
+<figure>
+  <img src="img/mojo.svg" width="600" style="max-width:100%;height:auto" alt="Four panels. Panel A: mojo-native divided by rust-geo is between 1.14 and 2.98. Panel B: mojo-unchecked divided by rust-geo is between 0.60 and 1.57. Panel C: mojo-native divided by GEOS is between 0.12 and 2.31. Panel D: mojo-simd divided by rust-geo is 0.68 for area and 0.56 for point in polygon.">
+  <figcaption>Figure 5. Panel A: mojo-native ÷ rust-geo. Panel B: mojo-unchecked ÷ rust-geo. Panel C: mojo-native ÷ GEOS. Panel D: mojo-simd ÷ rust-geo. Below 1× means that Mojo is faster.</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="findings">8. Findings</h2>
+<p>All ratios in this section are for N = 100,000.</p>
+
+<h3 id="f-binding">8.1 The Hare binding adds almost no cost</h3>
+<ul>
+  <li><code>hare-geos</code> and <code>rust-geos</code> are within 3% of each other for 6 of 7 operations.</li>
+  <li>The largest difference is for area: 11%. Area is the fastest GEOS call, approximately 37 ns. The extra cost is approximately 4 ns for each call.</li>
+  <li>For heavy operations, the time is in GEOS. The calling language has no measurable effect.</li>
+</ul>
+
+<h3 id="f-geo">8.2 Rust geo is faster than GEOS for most operations</h3>
+<table>
+  <thead><tr><th>Operation</th><th>Result</th></tr></thead>
+  <tbody>
+    <tr><td>intersection</td><td><code>geo</code> is 2.7× faster.</td></tr>
+    <tr><td>convex hull</td><td><code>geo</code> is 2.9× faster.</td></tr>
+    <tr><td>load (WKB)</td><td><code>geo</code> is 13× faster. GEOS makes a full geometry object for each polygon.</td></tr>
+    <tr><td>buffer</td><td>GEOS is 1.2× faster.</td></tr>
+    <tr><td>centroid</td><td>GEOS is 9× slower. Each GEOS call makes a new point geometry, and the caller then deletes it.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="f-hare">8.3 Native Hare</h3>
+<table>
+  <thead><tr><th>Operation</th><th class="n">hare-native ÷ rust-geo</th><th>Cause</th></tr></thead>
+  <tbody>
+    <tr><td>centroid</td><td class="n">1.01×</td><td rowspan="3">Floating-point loops on a slice. qbe makes direct code. LLVM also unrolls loops and makes vector instructions.</td></tr>
+    <tr><td>point in polygon</td><td class="n">1.84×</td></tr>
+    <tr><td>area</td><td class="n">2.38×</td></tr>
+    <tr><td>convex hull</td><td class="n">6.87×</td><td>Hare's <code>sort::sort</code> calls the compare function through a pointer for each comparison. Rust inlines the comparison.</td></tr>
+    <tr><td>load (WKB)</td><td class="n">15.1×</td><td>Hare reads each <code>f64</code> through calls to <code>endian::legetu64</code> and <code>math::f64frombits</code>. qbe does not inline these calls. Rust uses one load instruction.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="f-prepared">8.4 A prepared geometry has a fixed cost</h3>
+<ul>
+  <li>At N = 100,000, each polygon has only 10 points.</li>
+  <li>GEOS spends most of the point-in-polygon time to prepare each polygon.</li>
+  <li>The GEOS time increases from 114 ms (N = 10,000) to 269 ms (N = 100,000), for the same 1,000,000 points.</li>
+  <li>The crossing tests are faster in this case: Hare 132 ms, Mojo 98 ms, Mojo without bounds checks 54 ms, SIMD Mojo 41 ms.</li>
+</ul>
+
+<h3 id="f-mojo">8.5 Native Mojo is near Rust, and bounds checks are the main cost</h3>
+<table>
+  <thead><tr><th>Operation</th><th class="n">mojo-native ÷ rust-geo</th><th class="n">mojo-unchecked ÷ rust-geo</th><th class="n">Cost of bounds checks</th></tr></thead>
+  <tbody>
+    <tr><td>load (WKB)</td><td class="n">1.75×</td><td class="n">1.57×</td><td class="n">1.1×</td></tr>
+    <tr><td>area</td><td class="n">2.98×</td><td class="n">0.87×</td><td class="n">3.4×</td></tr>
+    <tr><td>centroid</td><td class="n">1.14×</td><td class="n">0.60×</td><td class="n">1.9×</td></tr>
+    <tr><td>convex hull</td><td class="n">1.32×</td><td class="n">1.11×</td><td class="n">1.2×</td></tr>
+    <tr><td>point in polygon</td><td class="n">1.37×</td><td class="n">0.75×</td><td class="n">1.8×</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>The index loops (area, centroid, point in polygon) read <code>p[i]</code> to <code>p[i + 3]</code> in each step. The optimizer does not remove the checks in these loops.</li>
+  <li>Rust <code>geo</code> is safe without this cost. Its loops use iterators, and the compiler removes the checks.</li>
+  <li>The load loop has no bounds checks. The WKB reader uses <code>unsafe_</code> pointer reads after one length check. The 1.1× difference is noise. In earlier runs, the two builds had the same load time.</li>
+  <li>Convex hull is near Rust. The <code>Comparable</code> trait lets the sort inline the comparison.</li>
+</ul>
+
+<h4 id="f-why">Why mojo-unchecked is faster than Rust</h4>
+<ul>
+  <li><strong>Not the CPU target.</strong> A Rust build with <code>RUSTFLAGS="-C target-cpu=native"</code> runs at the same speed as the generic build: area 2.86 ms against 2.85 ms, point in polygon 71.3 ms against 70.9 ms.</li>
+  <li><strong>The algorithms are different.</strong> The <code>geo</code> area function shifts each coordinate by the first coordinate to decrease rounding errors. This adds two subtractions for each vertex. The Mojo and Hare area functions do not shift. The <code>geo</code> centroid and point-in-polygon functions also accept all geometry types and test boundary cases.</li>
+  <li>Thus the lead of <code>mojo-unchecked</code> measures less work for each vertex. It does not show that Mojo makes faster code than Rust.</li>
+</ul>
+
+<h4 id="f-loops">Safe loop forms do not remove the bounds checks</h4>
+<p><code>mojo/variants.mojo</code> times six forms of the area loop in the default build. Time for one area pass at N = 100,000, best of 12:</p>
+<table>
+  <thead><tr><th>Loop form</th><th>Safe</th><th class="n">Time (ms)</th></tr></thead>
+  <tbody>
+    <tr><td><code>while i + 3 &lt; len(p)</code> with <code>p[i]</code> (the port)</td><td>✔</td><td class="n">8.29</td></tr>
+    <tr><td><code>for i in range(0, n - 3, 2)</code> with the length in a variable</td><td>✔</td><td class="n">8.44</td></tr>
+    <tr><td><code>for v in p</code> (element iteration, no index)</td><td>✔</td><td class="n">10.13</td></tr>
+    <tr><td>Index a <code>Span</code> of the list</td><td>✔</td><td class="n">8.40</td></tr>
+    <tr><td>Unsigned (<code>UInt</code>) indices</td><td>✔</td><td class="n">8.08</td></tr>
+    <tr><td><code>p.unsafe_get(i)</code></td><td>—</td><td class="n">2.35</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>No safe form removes the cost of the bounds checks in Mojo 1.2.</li>
+  <li><code>unsafe_get</code> gives the same speed as <code>mojo-unchecked</code>. The loop condition <code>i + 3 &lt; len(p)</code> keeps each read in bounds.</li>
+  <li>Thus <code>unsafe_get</code> in a small, checked loop is the practical method for hot loops.</li>
+</ul>
+
+<h3 id="f-simd">8.6 SIMD Mojo is the fastest for area and point in polygon</h3>
+<table>
+  <thead><tr><th>Operation</th><th class="n">mojo-simd (ms)</th><th class="n">÷ rust-geo</th><th class="n">÷ mojo-unchecked</th><th class="n">÷ mojo-native</th><th class="n">÷ GEOS (rust-geos)</th></tr></thead>
+  <tbody>
+    <tr><td>area</td><td class="n">1.93</td><td class="n">0.68×</td><td class="n">0.78×</td><td class="n">0.23×</td><td class="n">0.52×</td></tr>
+    <tr><td>point in polygon</td><td class="n">40.5</td><td class="n">0.56×</td><td class="n">0.75×</td><td class="n">0.41×</td><td class="n">0.15×</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>SIMD gives a gain of approximately 1.3× over the scalar code without bounds checks.</li>
+  <li>The gain is less than the vector width. Each polygon has only 64 edges. The loop over polygons, the memory loads and the scalar tail use a large part of the time.</li>
+</ul>
+<p>The best vector width is different for each function. Time at N = 100,000, from one sweep:</p>
+<table>
+  <thead><tr><th class="n">W (edges per step)</th><th class="n">area (ms)</th><th class="n">point in polygon (ms)</th></tr></thead>
+  <tbody>
+    <tr><td class="n">2</td><td class="n">2.56</td><td class="n">45.9</td></tr>
+    <tr><td class="n">4</td><td class="n">2.17</td><td class="n"><strong>42.0</strong></td></tr>
+    <tr><td class="n">8</td><td class="n"><strong>2.01</strong></td><td class="n">48.9</td></tr>
+    <tr><td class="n">16</td><td class="n">2.61</td><td class="n">51.7</td></tr>
+  </tbody>
+</table>
+
+<h3 id="f-geos">8.7 Native Mojo is faster than GEOS for simple operations</h3>
+<table>
+  <thead><tr><th>Operation</th><th class="n">mojo-native ÷ rust-geos</th></tr></thead>
+  <tbody>
+    <tr><td>load (WKB)</td><td class="n">0.13×</td></tr>
+    <tr><td>area</td><td class="n">2.31×</td></tr>
+    <tr><td>centroid</td><td class="n">0.12×</td></tr>
+    <tr><td>convex hull</td><td class="n">0.45×</td></tr>
+    <tr><td>point in polygon</td><td class="n">0.37×</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>Area is the exception. The GEOS area call is a tight C++ loop with no checks. Without bounds checks, Mojo takes 0.67× the GEOS time. SIMD Mojo takes 0.52×.</li>
+  <li>GEOS does more work for each call. It makes geometry objects, examines errors and supports all geometry types.</li>
+</ul>
+
+<h3 id="f-conclusion">8.8 Conclusion</h3>
+<ul>
+  <li>A Hare binding to GEOS is small (approximately 170 lines) and fast. Use it for geometry work in Hare.</li>
+  <li>A larger native Hare port is not recommended. It is slower than GEOS and <code>geo</code>. It does not have their robust overlay, buffer and predicate algorithms.</li>
+  <li>Native Mojo is close to Rust <code>geo</code> with the default safety checks. The scalar Mojo port has 108 lines of code without blank lines.</li>
+  <li>SIMD in Mojo needs two loads, <code>deinterleave()</code> and lane arithmetic. It makes Mojo the fastest of the seven implementations for area and point in polygon.</li>
+  <li>For overlay and buffer, use GEOS or Rust <code>geo</code>.</li>
+  <li>For the best speed with full safety, use Rust <code>geo</code>.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="troubleshooting">9. Troubleshooting</h2>
+
+<h3 id="ts-pie">9.1 The Hare link fails on Arch Linux</h3>
+<table>
+  <tbody>
+    <tr><th>Symptom</th><td><code>hare build -lgeos_c</code> stops with this error:
+<pre><code>relocation R_AARCH64_ADR_PREL_PG_HI21 against symbol `environ@@GLIBC_2.17'
+which may bind externally can not be used when making a shared object</code></pre></td></tr>
+    <tr><th>Cause</th><td>The Arch Linux <code>gcc</code> makes position-independent executables (PIE) by default. <code>harec</code> does not make position-independent code.</td></tr>
+    <tr><th>Fix</th><td>Set <code>LDFLAGS=-no-pie</code> for each <code>hare build</code> or <code>hare test</code> command that uses <code>-l</code>. <code>run.sh</code> does this.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="ts-checksum">9.2 run.sh prints CHECKSUM MISMATCH</h3>
+<table>
+  <tbody>
+    <tr><th>Symptom</th><td><code>run.sh</code> prints <code>CHECKSUM MISMATCH</code> and exits with a non-zero code.</td></tr>
+    <tr><th>Cause</th><td>One implementation calculates a different result from <code>rust-geos</code>, outside the tolerance in <a href="#tolerance">5.4</a>.</td></tr>
+    <tr><th>Fix</th><td>Examine the printed row and the reference value. Run the tests of the implementation (<a href="#tests">6.1</a>). Do not use the timings of that run.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="ts-crashpad">9.3 Mojo prints a Crashpad message</h3>
+<table>
+  <tbody>
+    <tr><th>Symptom</th><td>Mojo prints <code>Failed to initialize Crashpad. Crash reporting will not be available.</code></td></tr>
+    <tr><th>Cause</th><td>The PyPI Mojo package does not find its crash-report handler.</td></tr>
+    <tr><th>Fix</th><td>No fix is necessary. The build and the program run correctly.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="ts-shared">9.4 Mojo reports a parse error in a file that is correct</h3>
+<table>
+  <tbody>
+    <tr><th>Symptom</th><td>Mojo reports a syntax error, and the line in the message is cut short.</td></tr>
+    <tr><th>Cause</th><td>The source is on a folder shared with the virtual machine. The compiler read the file while the host was still writing it.</td></tr>
+    <tr><th>Fix</th><td>Run the build again.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="ts-pipe">9.5 The Rust benchmark panics with "Broken pipe"</h3>
+<table>
+  <tbody>
+    <tr><th>Symptom</th><td><code>failed printing to stdout: Broken pipe</code>.</td></tr>
+    <tr><th>Cause</th><td>The output went to a command that stopped early, for example <code>head</code>.</td></tr>
+    <tr><th>Fix</th><td>No fix is necessary for the rows already printed. To get all rows, do not cut the output.</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="limits">10. Limits and next steps</h2>
+
+<h3 id="limit-list">10.1 Limits</h3>
+<ul>
+  <li><strong>Compiler difference.</strong> Hare uses qbe. Rust and Mojo use LLVM. The Hare native comparison measures the compiler as much as the language.</li>
+  <li><strong>CPU target.</strong> Mojo compiles for the host CPU. The Rust build uses the generic aarch64 target. A Rust build for the host CPU showed no change in speed.</li>
+  <li><strong>Mojo safety.</strong> <code>mojo-unchecked</code> is not safe code. It shows the cost of the bounds checks only.</li>
+  <li><strong>Virtual machine.</strong> OrbStack cannot pin a process to one CPU. The method uses medians to decrease the effect of noise.</li>
+  <li><strong>Synthetic data.</strong> Real data has holes, multipolygons and very different vertex counts. The results can be different for real data.</li>
+  <li><strong>Not measured.</strong> Spatial index joins (GEOS STRtree and <code>rstar</code>), multithreading and memory use.</li>
+  <li><strong>Versions.</strong> Hare is not at version 1.0. Mojo 1.2 is new, and its standard library changes. For example, Mojo 1.2 renamed the pointer operations to <code>unsafe_</code> names.</li>
+</ul>
+
+<h3 id="next">10.2 Next steps</h3>
+<ul>
+  <li>Real data with holes and multipolygons.</li>
+  <li>Spatial index joins: GEOS STRtree, Rust <code>rstar</code> and a grid index in Mojo.</li>
+  <li>An Inko port of the five algorithms. See <a href="#survey">11</a>.</li>
+  <li>Multithreaded passes.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="survey">11. Language survey</h2>
+<p>The survey selected the second language for the experiment. It was done in November 2026.</p>
+
+<h3 id="criteria">11.1 Selection criteria</h3>
+<ol>
+  <li>The project is in active development.</li>
+  <li>The syntax is similar to Python or to C.</li>
+  <li>The compiler prevents memory errors, as Rust does.</li>
+  <li>The language is less complex than Rust.</li>
+  <li>The language can call a C library, for example <code>libgeos_c</code>.</li>
+</ol>
+
+<h3 id="candidates">11.2 Candidates</h3>
+<table>
+  <thead><tr><th>Language</th><th>Syntax</th><th>Status (Nov 2026)</th><th>Memory safety</th><th>Decision</th></tr></thead>
+  <tbody>
+    <tr><td>Mojo</td><td>Python</td><td>1.2.0, October 2026. The compiler is open source (Apache 2.0) since August 2026.</td><td>Ownership and lifetime checks at compile time. No garbage collector.</td><td><strong>Selected.</strong></td></tr>
+    <tr><td>Inko</td><td>Own syntax, close to Ruby</td><td>0.21.1, July 2026. Active.</td><td>Single ownership. No garbage collector.</td><td><strong>Next candidate.</strong> Simpler memory model than Rust. Designed for concurrent programs.</td></tr>
+    <tr><td>Swift 6</td><td>C family</td><td>Mature. Active. Runs on Linux.</td><td>Safe by default. Strict memory-safety mode. Move-only types. Reference counting.</td><td>Second choice. The GEOSwift binding exists.</td></tr>
+    <tr><td>Fil-C</td><td>C</td><td>0.68x, July 2026. Active.</td><td>Run-time checks and a garbage collector.</td><td>Possible later test: compile GEOS with Fil-C to measure the cost of safety.</td></tr>
+    <tr><td>V</td><td>Close to Go</td><td>0.5.2, July 2026. Before 1.0.</td><td>Garbage collector by default. Autofree is "not production ready".</td><td>Rejected. No compile-time memory safety.</td></tr>
+    <tr><td>Nim 2 / Nimony</td><td>Python</td><td>Active. Nim 3 has no release date.</td><td>ARC/ORC. "Mostly memory safe".</td><td>Rejected for now.</td></tr>
+    <tr><td>Zig</td><td>C family</td><td>0.16, April 2026.</td><td>Manual memory management.</td><td>Excluded by request.</td></tr>
+    <tr><td>Odin, C3, Hare</td><td>C family</td><td>Active.</td><td>Manual memory management.</td><td>No compile-time memory safety.</td></tr>
+    <tr><td>Hylo, Vale, Austral</td><td>Own syntax</td><td>Research. Vale appears stalled.</td><td>Value semantics, generational references, linear types.</td><td>Rejected. Not ready.</td></tr>
+    <tr><td>TrapC</td><td>C</td><td>Not released.</td><td>Planned.</td><td>Rejected. Not available.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="sources">11.3 Sources</h3>
+<ul>
+  <li><a href="https://simonwillison.net/2026/Aug/18/mojo-is-now-open-source/">Mojo is now open source</a></li>
+  <li><a href="https://docs.modular.com/mojo/manual/values/ownership">Mojo ownership</a></li>
+  <li><a href="https://docs.modular.com/mojo/requirements">Mojo system requirements</a></li>
+  <li><a href="https://inko-lang.org/news/inko-0-19-1-is-released">Inko 0.19.1 release</a> and <a href="https://codeberg.org/inko-lang/inko">Inko source</a></li>
+  <li><a href="https://swift.org/blog/announcing-swift-6/">Swift 6</a> and <a href="https://github.com/GEOSwift/GEOSwift">GEOSwift</a></li>
+  <li><a href="https://fil-c.org/">Fil-C</a></li>
+  <li><a href="https://docs.vlang.io/memory-management.html">V memory management</a></li>
+  <li><a href="https://nim-lang.org/araq/nimony.html">Nimony design</a></li>
+  <li><a href="https://borretti.me/article/type-systems-memory-safety">Type systems for memory safety</a></li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="reference">12. Reference</h2>
+
+<h3 id="layout">12.1 Files</h3>
+<table>
+  <thead><tr><th>Path</th><th>Contents</th></tr></thead>
+  <tbody>
+    <tr><td><code>geos/ffi.ha</code></td><td><code>@symbol</code> declarations for the GEOS C API.</td></tr>
+    <tr><td><code>geos/geos.ha</code></td><td>Checked wrappers, error callback, tests.</td></tr>
+    <tr><td><code>native/native.ha</code></td><td>Native Hare port and tests.</td></tr>
+    <tr><td><code>cmd/bench/main.ha</code></td><td>Hare benchmark program for <code>hare-geos</code> and <code>hare-native</code>.</td></tr>
+    <tr><td><code>rust/src/lib.rs</code></td><td>Record format and WKB reader for Rust.</td></tr>
+    <tr><td><code>rust/src/bin/gen.rs</code></td><td>Data generator.</td></tr>
+    <tr><td><code>rust/src/bin/bench.rs</code></td><td>Rust benchmark program for <code>rust-geo</code> and <code>rust-geos</code>.</td></tr>
+    <tr><td><code>mojo/native.mojo</code></td><td>Native Mojo port, and SIMD area and point in polygon.</td></tr>
+    <tr><td><code>mojo/test_native.mojo</code></td><td>Tests for the native Mojo port.</td></tr>
+    <tr><td><code>mojo/bench.mojo</code></td><td>Mojo benchmark program for <code>mojo-native</code>, <code>mojo-unchecked</code> and <code>mojo-simd</code>.</td></tr>
+    <tr><td><code>mojo/variants.mojo</code></td><td>Six forms of the Mojo area loop, timed with bounds checks on.</td></tr>
+    <tr><td><code>run.sh</code></td><td>Builds, generates data, runs all implementations, compares checksums.</td></tr>
+    <tr><td><code>results.csv</code></td><td>Raw results of the run in <a href="#results">7</a>.</td></tr>
+    <tr><td><code>docs/make_figures.py</code></td><td>Draws the figures in <code>docs/img/</code>.</td></tr>
+    <tr><td><code>README.md</code></td><td>The same information in Markdown.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="cli">12.2 Command-line interfaces</h3>
+<table>
+  <thead><tr><th>Program</th><th>Arguments</th></tr></thead>
+  <tbody>
+    <tr><td><code>rust/target/release/gen</code></td><td><code>&lt;n_polygons&gt; &lt;n_points&gt; &lt;out_dir&gt;</code></td></tr>
+    <tr><td><code>rust/target/release/bench</code></td><td><code>&lt;geo|geos&gt; &lt;data_dir&gt; &lt;reps&gt;</code></td></tr>
+    <tr><td><code>bench-hare</code></td><td><code>&lt;geos|native&gt; &lt;data_dir&gt; &lt;reps&gt;</code></td></tr>
+    <tr><td><code>bench-mojo</code>, <code>bench-mojo-unchecked</code></td><td><code>&lt;data_dir&gt; &lt;reps&gt;</code></td></tr>
+    <tr><td><code>run.sh</code></td><td><code>[rounds] [reps] [n_polygons...]</code></td></tr>
+    <tr><td><code>docs/make_figures.py</code></td><td><code>[data_dir]</code></td></tr>
+  </tbody>
+</table>
+
+<h3 id="hare-binding">12.3 How the Hare binding works</h3>
+<p>Hare calls a C function through a declaration with the <code>@symbol</code> attribute and no function body. <code>geos/ffi.ha</code> declares the GEOS functions:</p>
+<pre><code>export type context = opaque;
+export type geom = opaque;
+
+export @symbol("GEOS_init_r") fn init_r() nullable *context;
+export @symbol("GEOSGeomFromWKB_buf_r") fn geom_from_wkb_buf_r(
+	ctx: *context,
+	wkb: *const u8,
+	sz: size,
+) nullable *geom;
+export @symbol("GEOSArea_r") fn area_r(ctx: *context, g: *const geom, out: *f64) int;</code></pre>
+<p>The binding uses the reentrant GEOS API (the <code>_r</code> functions). Each function takes a context handle. <code>geos/geos.ha</code> adds checked wrappers:</p>
+<ul>
+  <li>A NULL return becomes a Hare error.</li>
+  <li>A return value of 0 (exception) becomes a Hare error.</li>
+  <li>The error contains the last GEOS error message.</li>
+</ul>
+<pre><code>export type error = !str;
+
+export fn area(ctx: *context, g: *const geom) (f64 | error) = {
+	let a = 0.0;
+	if (area_r(ctx, g, &amp;a) == 0) return fail();
+	return a;
+};</code></pre>
+<p>GEOS sends error messages to a callback. The callback type <code>GEOSMessageHandler_r</code> is not variadic. Thus a Hare function can be the callback. Hare has no closures. <code>cmd/bench/main.ha</code> keeps its state in module-level variables and gives each operation to the timer as a function pointer.</p>
+
+<h3 id="mojo-port">12.4 How the Mojo port works</h3>
+<p>A polygon is a closed ring of interleaved x, y values. A point is a small struct that implements <code>Comparable</code>. The standard <code>sort</code> uses <code>__lt__</code> directly, and the compiler can inline it.</p>
+<pre><code>@fieldwise_init
+struct Point(Comparable, Copyable, ImplicitlyCopyable, Movable):
+    var x: Float64
+    var y: Float64
+
+    # Lexicographic order, for the convex hull sort.
+    def __lt__(self, other: Self) -&gt; Bool:
+        return self.x &lt; other.x or (self.x == other.x and self.y &lt; other.y)
+
+comptime Polygon = List[Float64]</code></pre>
+<p>To read an <code>f64</code> from WKB bytes, the port uses a pointer. Each pointer operation has the prefix <code>unsafe_</code>. <code>parse_polygon</code> checks the record length before the loop, so each read is in bounds.</p>
+<pre><code># The callers check the record length first, so each read is in bounds.
+@always_inline
+def getf64(b: Span[UInt8, _], i: Int) -&gt; Float64:
+    return b.unsafe_ptr().unsafe_offset(i).unsafe_bitcast[Float64]().unsafe_load[alignment=1]()</code></pre>
+<ul>
+  <li>All other scalar code is safe Mojo. Lists own their memory. The compiler frees each list at its last use.</li>
+  <li><code>parse_point</code> and <code>parse_polygon</code> raise an <code>Error</code> for a wrong byte order, geometry type, ring count or length.</li>
+</ul>
+
+<h3 id="mojo-simd">12.5 How the SIMD functions work</h3>
+<p><code>area_simd</code> and <code>contains_simd</code> process W edges in each step of the loop:</p>
+<ol>
+  <li>Load 2 × W values that start at vertex <em>e</em>. These are the start points of the W edges.</li>
+  <li>Load 2 × W values that start at vertex <em>e</em> + 1. These are the end points.</li>
+  <li>Split each load into x lanes and y lanes with <code>deinterleave()</code>.</li>
+  <li>Calculate all W edges at the same time.</li>
+</ol>
+<pre><code>while e + W &lt;= edges:
+    var a = p.unsafe_ptr().unsafe_offset(2 * e).unsafe_load[width=2 * W]().deinterleave()
+    var b = p.unsafe_ptr().unsafe_offset(2 * e + 2).unsafe_load[width=2 * W]().deinterleave()
+    acc += a[0] * b[1] - b[0] * a[1]
+    e += W</code></pre>
+<ul>
+  <li>The loop condition <code>e + W &lt;= edges</code> keeps each load inside the ring.</li>
+  <li>The scalar code calculates the remaining edges after the last full step.</li>
+  <li><code>contains_simd</code> counts the crossings in each step with a mask. The point is inside when the total count is odd.</li>
+  <li>The SIMD area adds the terms in a different order. The checksum is different in the last digits. It is inside the 1e-9 tolerance.</li>
+</ul>
+
+<h3 id="license">12.6 License</h3>
+<p>The project uses the MIT License. See the <code>LICENSE</code> file. The source is at <a href="https://github.com/mraad/hare-geo">github.com/mraad/hare-geo</a>.</p>
+
+</body>
+</html>

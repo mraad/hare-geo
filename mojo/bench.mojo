@@ -1,6 +1,6 @@
 # bench <data_dir> <reps>
 # Prints CSV rows: impl,op,n,median_ms,min_ms,checksum
-from native import Point, Polygon, parse_point, parse_polygon, area, centroid, hull_area, contains
+from native import Point, Polygon, parse_point, parse_polygon, area, area_simd, centroid, hull_area, contains, contains_simd
 from std.benchmark import keep
 from std.sys import argv, is_defined
 from std.time import perf_counter_ns
@@ -60,11 +60,17 @@ struct Data(Movable):
         elif op == "hull":
             for p in self.polys:
                 s += hull_area(p)
-        elif op == "pip":
+        elif op == "area_simd":
+            for p in self.polys:
+                s += area_simd(p)
+        elif op == "pip" or op == "pip_simd":
+            var simd = op == "pip_simd"
             var k = 0
             for i in range(len(self.polys)):
                 for j in range(i * self.per, (i + 1) * self.per):
-                    if contains(self.polys[i], self.pts[j].x, self.pts[j].y):
+                    var x = self.pts[j].x
+                    var y = self.pts[j].y
+                    if contains_simd(self.polys[i], x, y) if simd else contains(self.polys[i], x, y):
                         k += 1
             return Float64(k)
         else:
@@ -76,7 +82,7 @@ def ms3(ns: Int) -> Float64:
     return Float64(Int(Float64(ns) / 1000.0 + 0.5)) / 1000.0
 
 
-def bench(d: Data, op: String, reps: Int) raises:
+def bench(d: Data, imp: String, op: String, reps: Int) raises:
     for _ in range(WARMUP):
         _ = d.run(op)
     var t = List[Int](capacity=reps)
@@ -86,7 +92,7 @@ def bench(d: Data, op: String, reps: Int) raises:
         sum = d.run(op)
         t.append(Int(perf_counter_ns() - s))
     sort(t)
-    print(IMP, op, len(d.polys), ms3(t[reps // 2]), ms3(t[0]), sum, sep=",")
+    print(imp, op.replace("_simd", ""), len(d.polys), ms3(t[reps // 2]), ms3(t[0]), sum, sep=",")
 
 
 def main() raises:
@@ -103,4 +109,9 @@ def main() raises:
         pts.append(parse_point(w))
     var d = Data(wkb^, polys^, pts^)
     for op in ["load", "area", "centroid", "hull", "pip"]:
-        bench(d, op, reps)
+        bench(d, IMP, op, reps)
+    # SIMD code reads with unsafe loads, so a build without bounds checks
+    # would time the same code again; run it in the default build only.
+    comptime if not is_defined["ASSERT"]():
+        for op in ["area_simd", "pip_simd"]:
+            bench(d, "mojo-simd", op, reps)

@@ -11,10 +11,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 IMG = ROOT / "docs" / "img"
 
-# Categorical slots 1-6 of the reference palette (validated, light surface).
+# Categorical slots 1-7 of the reference palette (validated, light surface).
 IMPLS = [("rust-geo", "#257de0", "circle"), ("rust-geos", "#f47230", "square"),
          ("hare-geos", "#00b894", "diamond"), ("hare-native", "#f2a600", "triangle"),
-         ("mojo-native", "#ee7fac", "tridown"), ("mojo-unchecked", "#008a17", "plus")]
+         ("mojo-native", "#ee7fac", "tridown"), ("mojo-unchecked", "#008a17", "plus"),
+         ("mojo-simd", "#6a4ce2", "x")]
 OPS = ["load", "area", "centroid", "hull", "pip", "intersection", "buffer"]
 OP_LABEL = {"load": "load (WKB)", "area": "area", "centroid": "centroid", "hull": "convex hull",
             "pip": "point in polygon", "intersection": "intersection", "buffer": "buffer 0.1"}
@@ -40,6 +41,10 @@ def marker(shape, x, y, color, r=5.5):
         d = r * 1.3
         return f'<path d="M{x:.1f} {y - d:.1f}L{x + d:.1f} {y:.1f}L{x:.1f} {y + d:.1f}L{x - d:.1f} {y:.1f}Z" fill="{color}" {ring}/>'
     d = r * 1.25
+    if shape == "x":
+        a = r * 0.95
+        return (f'<path d="M{x - a:.1f} {y - a:.1f}L{x + a:.1f} {y + a:.1f}M{x + a:.1f} {y - a:.1f}L{x - a:.1f} {y + a:.1f}" '
+                f'stroke="{color}" stroke-width="3.2" stroke-linecap="round"/>')
     if shape == "plus":
         a, b = r * 1.2, r * 0.45
         return (f'<path d="M{x - b:.1f} {y - a:.1f}H{x + b:.1f}V{y - b:.1f}H{x + a:.1f}V{y + b:.1f}H{x + b:.1f}V{y + a:.1f}'
@@ -88,7 +93,7 @@ def timings(m, n):
         for j, (name, color, shape) in enumerate(IMPLS):
             v = m.get((n, op, name))
             if v is not None:
-                body.append(marker(shape, sx(v), yc + (j - 2.5) * 6, color))
+                body.append(marker(shape, sx(v), yc + (j - 3) * 5, color))
     return svg(w, h, "".join(body))
 
 
@@ -133,7 +138,9 @@ def mojo(m, n):
     c, y = ratio_panel(y + 10, f"C. mojo-native time ÷ GEOS time (rust-geos, N = {n:,})",
                        rows("mojo-native", "rust-geos"), "#ee7fac", "tridown", 0.05, 6,
                        [(0.1, "0.1×"), (0.2, "0.2×"), (0.5, "0.5×"), (1, "1×"), (2, "2×"), (5, "5×")], "same speed")
-    return svg(760, int(y), "".join(a + b + c))
+    d, y = ratio_panel(y + 10, f"D. mojo-simd time ÷ rust-geo time (N = {n:,})",
+                       rows("mojo-simd", "rust-geo"), "#6a4ce2", "x", 0.15, 6, ticks, "same speed")
+    return svg(760, int(y), "".join(a + b + c + d))
 
 
 def records(path):
@@ -197,7 +204,7 @@ def architecture():
     """Data file -> four benchmark programs -> their geometry engines."""
     defs = (f'<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">'
             f'<path d="M0 0L10 5L0 10Z" fill="{TEXT2}"/></marker></defs>')
-    body = [defs, f'<text x="20" y="24" font-size="15" font-weight="600" fill="{TEXT}">Six implementations (two Mojo builds), one data set, one checksum check</text>']
+    body = [defs, f'<text x="20" y="24" font-size="15" font-weight="600" fill="{TEXT}">Seven implementations, one data set, one checksum check</text>']
     rows = [50, 110, 170, 230, 290]
     body.append(box(20, 160, 130, 70, "data/N/*.bin", "WKB records", TEXT2))
     for (name, color, _), y in zip(IMPLS, rows):
@@ -210,7 +217,7 @@ def architecture():
     body.append(box(600, 140, 140, 50, "libgeos_c 3.15", "C API over GEOS C++", TEXT2))
     body.append(box(600, 230, 140, 50, "native/ module", "pure Hare", "#f2a600"))
     body.append(box(600, 290, 140, 50, "mojo/native.mojo", "pure Mojo", "#ee7fac"))
-    body.append(f'<text x="275" y="362" font-size="11" fill="{TEXT2}" text-anchor="middle">+ mojo-unchecked: same code, bounds checks off</text>')
+    body.append(f'<text x="275" y="362" font-size="11" fill="{TEXT2}" text-anchor="middle">+ mojo-unchecked (bounds checks off) and mojo-simd (SIMD area, point in polygon)</text>')
     body += [arrow(350, 75, 598, 75), arrow(350, 135, 398, 135), arrow(350, 195, 398, 195),
              arrow(550, 135, 598, 160), arrow(550, 195, 598, 172), arrow(350, 255, 598, 255),
              arrow(350, 315, 598, 315)]
@@ -224,6 +231,7 @@ def main():
     # Self-check: every implementation has a result for every operation it supports.
     assert all((100000, op, i) in m for op in OPS for i in ("rust-geo", "rust-geos", "hare-geos")), "results.csv is incomplete"
     assert all((100000, op, i) in m for op in OPS[:5] for i in ("hare-native", "mojo-native", "mojo-unchecked")), "native rows missing"
+    assert all((100000, op, "mojo-simd") in m for op in ("area", "pip")), "mojo-simd rows missing"
     (IMG / "architecture.svg").write_text(architecture())
     (IMG / "timings.svg").write_text(timings(m, 100000))
     (IMG / "ratios.svg").write_text(ratios(m, 100000))

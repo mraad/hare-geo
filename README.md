@@ -4,11 +4,11 @@
 
 ## 1. Summary
 
-This project compares six implementations of the same geometry operations:
+This project compares seven implementations of the same geometry operations:
 
 - Two implementations use Rust.
 - Two implementations use Hare.
-- Two implementations use Mojo. They are the same code, built with and without bounds checks.
+- Three implementations use Mojo. Two are the same code, built with and without bounds checks. One uses SIMD for two operations.
 
 | Implementation | Language | Geometry engine |
 |---|---|---|
@@ -18,17 +18,19 @@ This project compares six implementations of the same geometry operations:
 | `hare-native` | Hare | Small native port in `native/`. Pure Hare. |
 | `mojo-native` | Mojo | Small native port in `mojo/`. Pure Mojo. Default build: bounds checks on. |
 | `mojo-unchecked` | Mojo | The same code as `mojo-native`. Built with `-D ASSERT=none`: bounds checks off. |
+| `mojo-simd` | Mojo | SIMD versions of area and point in polygon. Default build. |
 
 The main results:
 
 1. The Hare binding to GEOS adds almost no cost. It runs at the same speed as the Rust binding.
 2. The Rust `geo` crate is faster than GEOS for most operations. GEOS is faster only for buffer.
-3. Native Hare code takes 1.0× to 2.3× the Rust time for simple floating-point loops, and 6.5× to 12× for generic or byte-level code.
-4. Native Mojo code with the default bounds checks takes 1.1× to 1.3× the Rust time for four of five operations. Area takes 2.9×.
-5. Without bounds checks, native Mojo is faster than Rust for area, centroid and point in polygon (0.58× to 0.81× the Rust time). The cause is less work for each vertex, not faster code. No safe Mojo loop form removes the bounds checks.
-6. Native Mojo is faster than GEOS for load, centroid, convex hull and point in polygon.
+3. Native Hare code takes 1.0× to 2.4× the Rust time for simple floating-point loops, and 6.9× to 15× for generic or byte-level code.
+4. Native Mojo code with the default bounds checks takes 1.1× to 1.4× the Rust time for centroid, convex hull and point in polygon. Load takes 1.8× and area takes 3.0×.
+5. Without bounds checks, native Mojo is faster than Rust for area, centroid and point in polygon (0.60× to 0.87× the Rust time). The cause is less work for each vertex, not faster code. No safe Mojo loop form removes the bounds checks.
+6. SIMD Mojo is the fastest implementation for area (0.68× the Rust time) and point in polygon (0.56×).
+7. Native Mojo is faster than GEOS for load, centroid, convex hull and point in polygon.
 
-![Six implementations read the same data. Two use GEOS through a binding. One uses geo. One uses native Hare. Two use native Mojo.](docs/img/architecture.svg)
+![Seven implementations read the same data. Two use GEOS through a binding. One uses geo. One uses native Hare. Three use native Mojo.](docs/img/architecture.svg)
 
 ## 2. Terms
 
@@ -39,6 +41,7 @@ The main results:
 | Hare | A small systems programming language. It uses the qbe compiler backend. Version 0.26 is in use here. |
 | qbe | A small compiler backend. It does less optimization than LLVM. It does not make vector (SIMD) instructions. |
 | Mojo | A systems programming language with Python syntax. The compiler checks ownership. It has no garbage collector. It compiles through MLIR and LLVM. Version 1.2.0 is in use here. |
+| SIMD | Single instruction, multiple data. One instruction does the same operation on several values. On Apple silicon, one NEON register holds two `f64` values. |
 | Bounds check | A run-time test that an index is inside a list. Mojo does these tests by default. The build option `-D ASSERT=none` removes them. |
 | Binding | Code that lets one language call a library written in a different language. |
 | WKB | Well-Known Binary. A standard binary format for geometry. |
@@ -82,15 +85,15 @@ The generator `rust/src/bin/gen.rs` makes the data. It uses a fixed seed. Each r
 
 Each implementation runs each operation that it supports. Each operation produces a checksum.
 
-| Operation | What it does | Checksum | rust-geo | rust-geos | hare-geos | hare-native | mojo-native, mojo-unchecked |
-|---|---|---|:-:|:-:|:-:|:-:|:-:|
-| load | Reads all polygons from WKB. | polygon count | ✔ | ✔ | ✔ | ✔ | ✔ |
-| area | Calculates the area of each polygon. | sum of areas | ✔ | ✔ | ✔ | ✔ | ✔ |
-| centroid | Calculates the centroid of each polygon. | sum of x + y | ✔ | ✔ | ✔ | ✔ | ✔ |
-| convex hull | Calculates the convex hull of each polygon. | sum of hull areas | ✔ | ✔ | ✔ | ✔ | ✔ |
-| point in polygon | Tests each point against its polygon. | count of points inside | ✔ | ✔ | ✔ | ✔ | ✔ |
-| intersection | Intersects polygon *i* with polygon *i*+1. | sum of areas | ✔ | ✔ | ✔ | — | — |
-| buffer 0.1 | Buffers each polygon by 0.1 units. | sum of areas | ✔ | ✔ | ✔ | — | — |
+| Operation | What it does | Checksum | rust-geo | rust-geos | hare-geos | hare-native | mojo-native, mojo-unchecked | mojo-simd |
+|---|---|---|:-:|:-:|:-:|:-:|:-:|:-:|
+| load | Reads all polygons from WKB. | polygon count | ✔ | ✔ | ✔ | ✔ | ✔ | — |
+| area | Calculates the area of each polygon. | sum of areas | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| centroid | Calculates the centroid of each polygon. | sum of x + y | ✔ | ✔ | ✔ | ✔ | ✔ | — |
+| convex hull | Calculates the convex hull of each polygon. | sum of hull areas | ✔ | ✔ | ✔ | ✔ | ✔ | — |
+| point in polygon | Tests each point against its polygon. | count of points inside | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| intersection | Intersects polygon *i* with polygon *i*+1. | sum of areas | ✔ | ✔ | ✔ | — | — | — |
+| buffer 0.1 | Buffers each polygon by 0.1 units. | sum of areas | ✔ | ✔ | ✔ | — | — | — |
 
 Notes:
 
@@ -122,50 +125,50 @@ Conditions:
 **Test machine:** Apple-silicon Mac, OrbStack virtual machine, Arch Linux ARM (aarch64), 15 CPUs, 31 GB of memory.
 **Software:** Hare 0.26.0.1, harec 0.26.0, qbe 1.3, Rust 1.100, GEOS 3.15.1, Mojo 1.2.0.
 
-All checksums agree across the six implementations. The raw data is in [`results.csv`](results.csv). All six implementations ran in the same `run.sh` run.
+All checksums agree across the seven implementations. The raw data is in [`results.csv`](results.csv). All seven implementations ran in the same `run.sh` run.
 
-![Time for each operation at N = 100,000, log scale. rust-geos and hare-geos are at the same position for each operation. mojo-unchecked is the fastest for area, centroid and point in polygon.](docs/img/timings.svg)
+![Time for each operation at N = 100,000, log scale. rust-geos and hare-geos are at the same position for each operation. mojo-simd is the fastest for area and point in polygon.](docs/img/timings.svg)
 
 ### 7.1 N = 10,000 polygons
 
 Time in ms for one pass. Lower is better.
 
-| Operation | rust-geo | rust-geos | hare-geos | hare-native | mojo-native | mojo-unchecked |
-|---|---:|---:|---:|---:|---:|---:|
-| load (WKB) | 0.38 | 7.14 | 7.12 | 8.38 | 0.76 | 0.77 |
-| area | 0.30 | 0.37 | 0.40 | 0.71 | 0.86 | 0.24 |
-| centroid | 0.77 | 6.97 | 7.44 | 0.79 | 0.87 | 0.46 |
-| convex hull | 14.6 | 41.7 | 41.8 | 97.8 | 18.7 | 16.2 |
-| point in polygon | 73.5 | 114 | 115 | 134 | 95.7 | 49.8 |
-| intersection | 238 | 627 | 622 | — | — | — |
-| buffer 0.1 | 1202 | 997 | 993 | — | — | — |
+| Operation | rust-geo | rust-geos | hare-geos | hare-native | mojo-native | mojo-unchecked | mojo-simd |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| load (WKB) | 0.38 | 6.66 | 6.78 | 8.35 | 0.75 | 0.75 | — |
+| area | 0.30 | 0.36 | 0.40 | 0.68 | 0.86 | 0.24 | 0.19 |
+| centroid | 0.76 | 7.38 | 6.88 | 0.76 | 0.87 | 0.46 | — |
+| convex hull | 14.4 | 42.0 | 40.7 | 96.8 | 18.6 | 15.9 | — |
+| point in polygon | 74.8 | 114 | 114 | 133 | 95.4 | 50.4 | 41.1 |
+| intersection | 239 | 610 | 619 | — | — | — | — |
+| buffer 0.1 | 1200 | 990 | 984 | — | — | — | — |
 
 ### 7.2 N = 100,000 polygons
 
 Time in ms for one pass. Lower is better.
 
-| Operation | rust-geo | rust-geos | hare-geos | hare-native | mojo-native | mojo-unchecked |
-|---|---:|---:|---:|---:|---:|---:|
-| load (WKB) | 6.66 | 73.6 | 74.0 | 81.7 | 8.62 | 8.57 |
-| area | 2.96 | 3.64 | 4.01 | 6.78 | 8.45 | 2.40 |
-| centroid | 7.78 | 71.4 | 69.2 | 7.56 | 8.53 | 4.47 |
-| convex hull | 145 | 408 | 415 | 948 | 182 | 154 |
-| point in polygon | 75.3 | 265 | 267 | 132 | 98.0 | 53.9 |
-| intersection | 2374 | 6223 | 6176 | — | — | — |
-| buffer 0.1 | 11851 | 9886 | 9513 | — | — | — |
+| Operation | rust-geo | rust-geos | hare-geos | hare-native | mojo-native | mojo-unchecked | mojo-simd |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| load (WKB) | 5.50 | 74.2 | 72.7 | 82.8 | 9.60 | 8.66 | — |
+| area | 2.86 | 3.69 | 4.12 | 6.79 | 8.52 | 2.48 | 1.93 |
+| centroid | 7.51 | 69.2 | 70.3 | 7.57 | 8.56 | 4.48 | — |
+| convex hull | 140 | 411 | 415 | 962 | 185 | 155 | — |
+| point in polygon | 71.8 | 269 | 271 | 132 | 98.4 | 53.8 | 40.5 |
+| intersection | 2319 | 6186 | 6016 | — | — | — | — |
+| buffer 0.1 | 12022 | 9831 | 9641 | — | — | — | — |
 
 ### 7.3 Ratios: Hare
 
 Panel A compares the two GEOS bindings. A value of 1× means the same speed.
 Panel B compares native Hare with native Rust. A value of 2× means that Hare takes twice the time.
 
-![Panel A: hare-geos is between 0.96× and 1.10× of rust-geos. Panel B: hare-native is between 0.97× and 12.26× of rust-geo.](docs/img/ratios.svg)
+![Panel A: hare-geos is between 0.97× and 1.11× of rust-geos. Panel B: hare-native is between 1.01× and 15.06× of rust-geo.](docs/img/ratios.svg)
 
 ### 7.4 Ratios: Mojo
 
-Panel A compares `mojo-native` with Rust `geo`. Panel B compares `mojo-unchecked` with Rust `geo`. Panel C compares `mojo-native` with GEOS (`rust-geos`). A value below 1× means that Mojo is faster.
+Panel A compares `mojo-native` with Rust `geo`. Panel B compares `mojo-unchecked` with Rust `geo`. Panel C compares `mojo-native` with GEOS (`rust-geos`). Panel D compares `mojo-simd` with Rust `geo`. A value below 1× means that Mojo is faster.
 
-![Panel A: mojo-native is between 1.10× and 2.86× of rust-geo. Panel B: mojo-unchecked is between 0.58× and 1.29× of rust-geo. Panel C: mojo-native is between 0.12× and 2.32× of GEOS.](docs/img/mojo.svg)
+![Panel A: mojo-native is between 1.14× and 2.98× of rust-geo. Panel B: mojo-unchecked is between 0.60× and 1.57× of rust-geo. Panel C: mojo-native is between 0.12× and 2.31× of GEOS. Panel D: mojo-simd is 0.68× of rust-geo for area and 0.56× for point in polygon.](docs/img/mojo.svg)
 
 ## 8. Findings
 
@@ -173,37 +176,37 @@ All ratios in this section are for N = 100,000.
 
 ### 8.1 The Hare binding adds almost no cost
 
-- `hare-geos` and `rust-geos` are within 4% of each other for 6 of 7 operations.
-- The largest difference is for area: 10%. Area is the fastest GEOS call, approximately 36 ns. The extra cost is approximately 4 ns for each call.
+- `hare-geos` and `rust-geos` are within 3% of each other for 6 of 7 operations.
+- The largest difference is for area: 11%. Area is the fastest GEOS call, approximately 37 ns. The extra cost is approximately 4 ns for each call.
 - For heavy operations, the time is in GEOS. The calling language has no measurable effect.
 
 ### 8.2 Rust `geo` is faster than GEOS for most operations
 
-- Intersection: `geo` is 2.6× faster.
-- Convex hull: `geo` is 2.8× faster.
-- WKB load: `geo` is 11× faster. GEOS makes a full geometry object for each polygon.
+- Intersection: `geo` is 2.7× faster.
+- Convex hull: `geo` is 2.9× faster.
+- WKB load: `geo` is 13× faster. GEOS makes a full geometry object for each polygon.
 - Buffer: GEOS is 1.2× faster.
 - Centroid through GEOS is 9× slower than a native loop. Each GEOS call makes a new point geometry, then the caller deletes it.
 
 ### 8.3 Native Hare is near Rust for simple loops
 
-- Centroid: Hare is 0.97× the time of Rust.
+- Centroid: Hare is 1.01× the time of Rust.
 - Point in polygon: Hare is 1.8× the time of Rust.
-- Area: Hare is 2.3× the time of Rust.
+- Area: Hare is 2.4× the time of Rust.
 
 These loops use only floating-point arithmetic on a slice. qbe makes direct code for them. LLVM does more optimization, for example loop unrolling and vector instructions.
 
 ### 8.4 Native Hare is slow for generic and byte-level code
 
-- Convex hull: Hare is 6.5× the time of Rust. Hare's `sort::sort` calls the compare function through a pointer for each comparison. Rust inlines the compare function into the sort.
-- WKB load: Hare is 12× the time of Rust. Hare reads each `f64` through calls to `endian::legetu64` and `math::f64frombits`. qbe does not inline these calls. Rust reads each `f64` with one load instruction.
+- Convex hull: Hare is 6.9× the time of Rust. Hare's `sort::sort` calls the compare function through a pointer for each comparison. Rust inlines the compare function into the sort.
+- WKB load: Hare is 15× the time of Rust. Hare reads each `f64` through calls to `endian::legetu64` and `math::f64frombits`. qbe does not inline these calls. Rust reads each `f64` with one load instruction.
 
 ### 8.5 A prepared geometry has a fixed cost
 
 - At N = 100,000, each polygon has only 10 points.
 - GEOS spends most of the point-in-polygon time to prepare each polygon.
-- The GEOS time increases from 114 ms (N = 10,000) to 265 ms (N = 100,000), for the same 1,000,000 points.
-- The simple crossing tests are faster in this case: Hare 132 ms, Mojo 98 ms, Mojo without bounds checks 54 ms.
+- The GEOS time increases from 114 ms (N = 10,000) to 269 ms (N = 100,000), for the same 1,000,000 points.
+- The simple crossing tests are faster in this case: Hare 132 ms, Mojo 98 ms, Mojo without bounds checks 54 ms, SIMD Mojo 41 ms.
 
 ### 8.6 Native Mojo is near Rust, and bounds checks are the main cost
 
@@ -211,18 +214,18 @@ These loops use only floating-point arithmetic on a slice. qbe makes direct code
 
 | Operation | mojo-native ÷ rust-geo | mojo-unchecked ÷ rust-geo | Cost of bounds checks |
 |---|---:|---:|---:|
-| load (WKB) | 1.29× | 1.29× | 1.0× |
-| area | 2.86× | 0.81× | 3.5× |
-| centroid | 1.10× | 0.58× | 1.9× |
-| convex hull | 1.26× | 1.07× | 1.2× |
-| point in polygon | 1.30× | 0.72× | 1.8× |
+| load (WKB) | 1.75× | 1.57× | 1.1× |
+| area | 2.98× | 0.87× | 3.4× |
+| centroid | 1.14× | 0.60× | 1.9× |
+| convex hull | 1.32× | 1.11× | 1.2× |
+| point in polygon | 1.37× | 0.75× | 1.8× |
 
-- With bounds checks, Mojo takes 1.1× to 1.3× the Rust time for four operations. Area takes 2.9×.
+- With bounds checks, Mojo takes 1.1× to 1.4× the Rust time for centroid, convex hull and point in polygon. Load takes 1.8×. Area takes 3.0×.
 - The tight index loops (area, centroid, point in polygon) read `p[i]` to `p[i + 3]` in each step. The optimizer does not remove the checks in these loops.
 - Without bounds checks, Mojo is faster than Rust for area, centroid and point in polygon. See "Why `mojo-unchecked` is faster than Rust" below.
 - Rust `geo` is safe without this cost. Its loops use iterators, and the compiler removes the checks.
-- Load does not change, because the WKB reader already uses `unsafe_` pointer reads after one length check (section 14.2).
-- Convex hull is near Rust. The `Comparable` trait lets the sort inline the comparison. Hare's sort uses a function pointer and takes 6.5× the Rust time.
+- Load has no bounds checks in its loop, because the WKB reader uses `unsafe_` pointer reads after one length check (section 14.2). The 1.1× difference between the two builds is noise. In earlier runs, the two builds had the same load time.
+- Convex hull is near Rust. The `Comparable` trait lets the sort inline the comparison. Hare's sort uses a function pointer and takes 6.9× the Rust time.
 
 #### Why `mojo-unchecked` is faster than Rust
 
@@ -244,29 +247,53 @@ These loops use only floating-point arithmetic on a slice. qbe makes direct code
 | `p.unsafe_get(i)` | — | 2.35 |
 
 - No safe form removes the cost of the bounds checks in Mojo 1.2.
-- `unsafe_get` gives the same speed as `mojo-unchecked` (2.40 ms). The loop condition `i + 3 < len(p)` keeps each read in bounds. Thus `unsafe_get` in a small, checked loop is the practical method for hot loops.
+- `unsafe_get` gives the same speed as `mojo-unchecked` (2.40 ms in the same session). The loop condition `i + 3 < len(p)` keeps each read in bounds. Thus `unsafe_get` in a small, checked loop is the practical method for hot loops.
 - Rust gets this result in safe code. The `geo` loops use iterators, and the compiler removes the checks.
 
-### 8.7 Native Mojo is faster than GEOS for simple operations
+### 8.7 SIMD Mojo is the fastest for area and point in polygon
+
+| Operation | mojo-simd (ms) | ÷ rust-geo | ÷ mojo-unchecked | ÷ mojo-native | ÷ GEOS (rust-geos) |
+|---|---:|---:|---:|---:|---:|
+| area | 1.93 | 0.68× | 0.78× | 0.23× | 0.52× |
+| point in polygon | 40.5 | 0.56× | 0.75× | 0.41× | 0.15× |
+
+- SIMD gives a gain of 1.3× over the scalar code without bounds checks.
+- The gain is less than the vector width. Each polygon has only 64 edges. The loop over polygons, the memory loads and the scalar tail use a large part of the time.
+- The SIMD code is the only Mojo code that is faster than Rust and has no bounds-check option. Its loads are `unsafe_`, and the loop condition keeps them in bounds (section 14.6).
+
+The best vector width is different for each function. Time at N = 100,000, from one sweep:
+
+| W (edges per step) | area (ms) | point in polygon (ms) |
+|---:|---:|---:|
+| 2 | 2.56 | 45.9 |
+| 4 | 2.17 | **42.0** |
+| 8 | **2.01** | 48.9 |
+| 16 | 2.61 | 51.7 |
+
+- `area_simd` uses W = 8. `contains_simd` uses W = 4.
+- A NEON register holds two `f64` values. A larger W lets LLVM use more registers in parallel. Past the best W, the work for each polygon is too small, and the tail and register pressure increase.
+
+### 8.8 Native Mojo is faster than GEOS for simple operations
 
 | Operation | mojo-native ÷ rust-geos |
 |---|---:|
-| load (WKB) | 0.12× |
-| area | 2.32× |
+| load (WKB) | 0.13× |
+| area | 2.31× |
 | centroid | 0.12× |
 | convex hull | 0.45× |
 | point in polygon | 0.37× |
 
 - Mojo is faster than GEOS for four of five operations, with bounds checks on.
-- Area is the exception. The GEOS area call is a tight C++ loop with no checks. Without bounds checks, Mojo takes 0.66× the GEOS time.
+- Area is the exception. The GEOS area call is a tight C++ loop with no checks. Without bounds checks, Mojo takes 0.67× the GEOS time. SIMD Mojo takes 0.52×.
 - This comparison has a limit. GEOS does more work for each call: it makes geometry objects, checks for errors, and supports all geometry types.
 
-### 8.8 Conclusion
+### 8.9 Conclusion
 
 - A Hare binding to GEOS is small (approximately 170 lines) and fast. Use it for geometry work in Hare.
 - A larger native Hare port is not recommended. It is slower than GEOS and `geo`. It does not have their robust overlay, buffer and predicate algorithms.
-- Native Mojo code is close to Rust `geo` with the default safety checks. Without bounds checks it is faster than Rust in tight loops, because its algorithms do less work for each vertex. The Mojo port has 108 lines of code without blank lines, in Python syntax.
-- Mojo is the better native language for this work than Hare. The LLVM backend, inlined generics and `unsafe_` pointer reads remove the Hare slowdowns.
+- Native Mojo code is close to Rust `geo` with the default safety checks. Without bounds checks it is faster than Rust in tight loops, because its algorithms do less work for each vertex. The scalar Mojo port has 108 lines of code without blank lines, in Python syntax.
+- SIMD in Mojo is short and direct: two loads, `deinterleave()` and lane arithmetic. It makes Mojo the fastest of the seven implementations for area and point in polygon.
+- Mojo is the better native language for this work than Hare. The LLVM backend, inlined generics, SIMD types and `unsafe_` pointer reads remove the Hare slowdowns.
 - For overlay and buffer, use GEOS or Rust `geo`. The experiment does not port these algorithms.
 - For the best speed with full safety, use Rust `geo`.
 
@@ -455,9 +482,9 @@ To prevent this error, set `LDFLAGS=-no-pie` for each `hare build` or `hare test
 | `rust/src/lib.rs` | Record format and WKB reader for Rust. |
 | `rust/src/bin/gen.rs` | Data generator. |
 | `rust/src/bin/bench.rs` | Rust benchmark program for `rust-geo` and `rust-geos`. |
-| `mojo/native.mojo` | Native Mojo port: WKB read, area, centroid, convex hull, point in polygon. |
+| `mojo/native.mojo` | Native Mojo port: WKB read, area, centroid, convex hull, point in polygon. SIMD area and point in polygon. |
 | `mojo/test_native.mojo` | Tests for the native Mojo port. |
-| `mojo/bench.mojo` | Mojo benchmark program for `mojo-native` and `mojo-unchecked`. |
+| `mojo/bench.mojo` | Mojo benchmark program for `mojo-native`, `mojo-unchecked` and `mojo-simd`. |
 | `mojo/variants.mojo` | Six forms of the Mojo area loop, timed with bounds checks on. |
 | `run.sh` | Builds, generates data, runs all implementations, compares checksums. |
 | `results.csv` | Raw results from the run in section 7. |
@@ -602,6 +629,32 @@ mojo build -I mojo -D ASSERT=none -o bench-mojo-unchecked mojo/bench.mojo
 - The first build keeps the default bounds checks. It prints the name `mojo-native`.
 - The second build removes the bounds checks. It prints the name `mojo-unchecked`.
 - The program selects the name at compile time with `is_defined["ASSERT"]()`.
+
+### 14.6 SIMD versions of area and point in polygon
+
+`mojo/native.mojo` has two SIMD functions: `area_simd` and `contains_simd`. `mojo/bench.mojo` prints their results with the name `mojo-simd`.
+
+Each step of the loop processes W edges:
+
+1. Load 2 × W values that start at vertex *e*. These are the start points of the W edges.
+2. Load 2 × W values that start at vertex *e* + 1. These are the end points.
+3. Split each load into x lanes and y lanes with `deinterleave()`.
+4. Calculate all W edges at the same time.
+
+```mojo
+while e + W <= edges:
+    var a = p.unsafe_ptr().unsafe_offset(2 * e).unsafe_load[width=2 * W]().deinterleave()
+    var b = p.unsafe_ptr().unsafe_offset(2 * e + 2).unsafe_load[width=2 * W]().deinterleave()
+    acc += a[0] * b[1] - b[0] * a[1]
+    e += W
+```
+
+- The loop condition `e + W <= edges` keeps each load inside the ring.
+- The scalar code calculates the remaining edges after the last full step.
+- `contains_simd` counts the crossings in each step with a mask. The point is inside when the total count is odd. This gives the same result as the scalar toggle.
+- The SIMD loads use `unsafe_` operations. Thus the bounds-check option has no effect on this code, and only the default build prints `mojo-simd` rows.
+- The tests compare the SIMD functions with the scalar functions on a 37-vertex star. This polygon uses the vector path and the scalar tail.
+- The SIMD area adds the terms in a different order. The checksum is different in the last digits. It is inside the 1e-9 tolerance.
 
 ## 15. License
 

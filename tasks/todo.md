@@ -15,3 +15,9 @@
 - [x] Full run (3 rounds, N=10k and 100k), plus mojo-unchecked build
 - [x] README: language survey, Mojo results and findings; figures
 - [x] Commit
+
+# Mojo SIMD (mojo-simd)
+
+- [x] area_simd, contains_simd in mojo/native.mojo; tests vs scalar
+- [x] W sweep (2, 4, 8, 16); W=8 area, W=4 pip
+- [x] bench rows, full run, README, figures

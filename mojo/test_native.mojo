@@ -1,5 +1,6 @@
 # Run: mojo run -I . test_native.mojo
-from native import Polygon, area, centroid, hull_area, contains, parse_polygon, parse_point
+from native import Polygon, area, area_simd, centroid, hull_area, contains, contains_simd, parse_polygon, parse_point
+from std.math import cos, sin
 from std.math import abs
 from std.memory import bitcast
 
@@ -67,4 +68,26 @@ def main() raises:
         bad = True
     if not bad:
         raise Error("polygon accepted as point")
+    # SIMD versions: small rings use only the scalar tail; a 37-vertex star
+    # uses the vector path and the tail. Both must agree with the scalar code.
+    if area_simd(square()) != 4.0 or area_simd(lshape()) != 3.0:
+        raise Error("area_simd small")
+    if not contains_simd(l, 0.5, 0.5) or contains_simd(l, 1.5, 1.5):
+        raise Error("contains_simd small")
+    var star = Polygon()
+    for k in range(37):
+        var r = 1.0 + 0.5 * Float64(k % 3)
+        var t = 2.0 * 3.141592653589793 * Float64(k) / 37.0
+        star.append(r * cos(t))
+        star.append(r * sin(t))
+    star.append(star[0])
+    star.append(star[1])
+    if abs(area_simd(star) - area(star)) > 1e-12:
+        raise Error("area_simd star")
+    for gx in range(-20, 21):
+        for gy in range(-20, 21):
+            var x = Float64(gx) / 10.0 + 0.013
+            var y = Float64(gy) / 10.0 + 0.007
+            if contains_simd(star, x, y) != contains(star, x, y):
+                raise Error("contains_simd star")
     print("all native tests pass")

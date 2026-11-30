@@ -131,3 +131,61 @@ def contains(p: Polygon, x: Float64, y: Float64) -> Bool:
             inside = not inside
         i += 2
     return inside
+
+
+# --- SIMD versions. W edges per step; the scalar code finishes the tail. ---
+# Widths measured best on Apple silicon (NEON, 2 x f64 per register):
+# 8 for area, 4 for point in polygon. See README section 8.7.
+
+comptime W_AREA = 8
+comptime W_PIP = 4
+
+
+# Each step loads vertices e .. e + W (2 * W values, twice, one vertex apart)
+# and splits them into x and y lanes. The loop condition e + W <= edges keeps
+# every load inside the ring.
+
+
+# Unsigned shoelace area, W_AREA edges per step.
+def area_simd(p: Polygon) -> Float64:
+    comptime W = W_AREA
+    var edges = len(p) // 2 - 1
+    var acc = SIMD[DType.float64, W](0.0)
+    var e = 0
+    while e + W <= edges:
+        var a = p.unsafe_ptr().unsafe_offset(2 * e).unsafe_load[width=2 * W]().deinterleave()
+        var b = p.unsafe_ptr().unsafe_offset(2 * e + 2).unsafe_load[width=2 * W]().deinterleave()
+        acc += a[0] * b[1] - b[0] * a[1]
+        e += W
+    var s = acc.reduce_add()
+    while e < edges:
+        s += p[2 * e] * p[2 * e + 3] - p[2 * e + 2] * p[2 * e + 1]
+        e += 1
+    return abs(s) / 2.0
+
+
+# Crossing-number test, W_PIP edges per step. The point is inside when the
+# total number of crossings is odd.
+def contains_simd(p: Polygon, x: Float64, y: Float64) -> Bool:
+    comptime W = W_PIP
+    var edges = len(p) // 2 - 1
+    var vx = SIMD[DType.float64, W](x)
+    var vy = SIMD[DType.float64, W](y)
+    var n = 0
+    var e = 0
+    while e + W <= edges:
+        var a = p.unsafe_ptr().unsafe_offset(2 * e).unsafe_load[width=2 * W]().deinterleave()
+        var b = p.unsafe_ptr().unsafe_offset(2 * e + 2).unsafe_load[width=2 * W]().deinterleave()
+        var straddle = a[1].gt(vy).ne(b[1].gt(vy))
+        var left = vx.lt(a[0] + (vy - a[1]) * (b[0] - a[0]) / (b[1] - a[1]))
+        n += Int((straddle & left).cast[DType.int64]().reduce_add())
+        e += W
+    while e < edges:
+        var xa = p[2 * e]
+        var ya = p[2 * e + 1]
+        var xb = p[2 * e + 2]
+        var yb = p[2 * e + 3]
+        if (ya > y) != (yb > y) and x < xa + (y - ya) * (xb - xa) / (yb - ya):
+            n += 1
+        e += 1
+    return n % 2 == 1
