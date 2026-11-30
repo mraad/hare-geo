@@ -6,3 +6,12 @@
 - [x] Hare: native port (native/) with @test
 - [x] run.sh with checksum comparison
 - [x] Run N=10k and N=100k, 3 rounds; README results; commit
+
+# Mojo (mojo-native)
+
+- [x] Install Mojo 1.2.0 on arch (PyPI `mojo` in ~/mojo-env)
+- [x] Port the 5 native ops to mojo/native.mojo, tests in mojo/test_native.mojo
+- [x] mojo/bench.mojo, same CSV and checksums; add to run.sh
+- [x] Full run (3 rounds, N=10k and 100k), plus mojo-unchecked build
+- [x] README: language survey, Mojo results and findings; figures
+- [x] Commit

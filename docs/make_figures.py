@@ -2,7 +2,7 @@
 """Draw the README figures as SVG. Standard library only.
 
 Usage: python3 docs/make_figures.py [data_dir]
-  Reads results.csv. Writes docs/img/timings.svg and docs/img/ratios.svg.
+  Reads results.csv. Writes the timings, ratios, mojo and architecture SVGs.
   With data_dir (for example data/10000), also writes docs/img/sample-data.svg.
 """
 import csv, math, statistics, struct, sys
@@ -11,9 +11,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 IMG = ROOT / "docs" / "img"
 
-# Categorical slots 1-4 of the reference palette (validated, light surface).
+# Categorical slots 1-6 of the reference palette (validated, light surface).
 IMPLS = [("rust-geo", "#257de0", "circle"), ("rust-geos", "#f47230", "square"),
-         ("hare-geos", "#00b894", "diamond"), ("hare-native", "#f2a600", "triangle")]
+         ("hare-geos", "#00b894", "diamond"), ("hare-native", "#f2a600", "triangle"),
+         ("mojo-native", "#ee7fac", "tridown"), ("mojo-unchecked", "#008a17", "plus")]
 OPS = ["load", "area", "centroid", "hull", "pip", "intersection", "buffer"]
 OP_LABEL = {"load": "load (WKB)", "area": "area", "centroid": "centroid", "hull": "convex hull",
             "pip": "point in polygon", "intersection": "intersection", "buffer": "buffer 0.1"}
@@ -39,6 +40,12 @@ def marker(shape, x, y, color, r=5.5):
         d = r * 1.3
         return f'<path d="M{x:.1f} {y - d:.1f}L{x + d:.1f} {y:.1f}L{x:.1f} {y + d:.1f}L{x - d:.1f} {y:.1f}Z" fill="{color}" {ring}/>'
     d = r * 1.25
+    if shape == "plus":
+        a, b = r * 1.2, r * 0.45
+        return (f'<path d="M{x - b:.1f} {y - a:.1f}H{x + b:.1f}V{y - b:.1f}H{x + a:.1f}V{y + b:.1f}H{x + b:.1f}V{y + a:.1f}'
+                f'H{x - b:.1f}V{y + b:.1f}H{x - a:.1f}V{y - b:.1f}H{x - b:.1f}Z" fill="{color}" {ring}/>')
+    if shape == "tridown":
+        return f'<path d="M{x:.1f} {y + d:.1f}L{x + d:.1f} {y - d * 0.8:.1f}L{x - d:.1f} {y - d * 0.8:.1f}Z" fill="{color}" {ring}/>'
     return f'<path d="M{x:.1f} {y - d:.1f}L{x + d:.1f} {y + d * 0.8:.1f}L{x - d:.1f} {y + d * 0.8:.1f}Z" fill="{color}" {ring}/>'
 
 
@@ -81,7 +88,7 @@ def timings(m, n):
         for j, (name, color, shape) in enumerate(IMPLS):
             v = m.get((n, op, name))
             if v is not None:
-                body.append(marker(shape, sx(v), yc + (j - 1.5) * 6, color))
+                body.append(marker(shape, sx(v), yc + (j - 2.5) * 6, color))
     return svg(w, h, "".join(body))
 
 
@@ -112,6 +119,21 @@ def ratios(m, n):
                        "#f2a600", "triangle", 0.8, 25, [(1, "1×"), (2, "2×"), (5, "5×"), (10, "10×"), (20, "20×")],
                        "same speed")
     return svg(760, int(y), "".join(a + b))
+
+
+def mojo(m, n):
+    """Mojo against Rust geo (with and without bounds checks) and against GEOS."""
+    def rows(imp, ref):
+        return [(op, m[(n, op, imp)] / m[(n, op, ref)]) for op in OPS if (n, op, imp) in m]
+    ticks = [(0.2, "0.2×"), (0.5, "0.5×"), (1, "1×"), (2, "2×"), (5, "5×")]
+    a, y = ratio_panel(20, f"A. mojo-native (bounds checks on) time ÷ rust-geo time (N = {n:,})",
+                       rows("mojo-native", "rust-geo"), "#ee7fac", "tridown", 0.15, 6, ticks, "same speed")
+    b, y = ratio_panel(y + 10, f"B. mojo-unchecked (bounds checks off) time ÷ rust-geo time (N = {n:,})",
+                       rows("mojo-unchecked", "rust-geo"), "#008a17", "plus", 0.15, 6, ticks, "same speed")
+    c, y = ratio_panel(y + 10, f"C. mojo-native time ÷ GEOS time (rust-geos, N = {n:,})",
+                       rows("mojo-native", "rust-geos"), "#ee7fac", "tridown", 0.05, 6,
+                       [(0.1, "0.1×"), (0.2, "0.2×"), (0.5, "0.5×"), (1, "1×"), (2, "2×"), (5, "5×")], "same speed")
+    return svg(760, int(y), "".join(a + b + c))
 
 
 def records(path):
@@ -175,22 +197,25 @@ def architecture():
     """Data file -> four benchmark programs -> their geometry engines."""
     defs = (f'<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">'
             f'<path d="M0 0L10 5L0 10Z" fill="{TEXT2}"/></marker></defs>')
-    body = [defs, f'<text x="20" y="24" font-size="15" font-weight="600" fill="{TEXT}">Four implementations, one data set, one checksum check</text>']
-    rows = [62, 132, 202, 272]
-    body.append(box(20, 150, 130, 70, "data/N/*.bin", "WKB records", TEXT2))
+    body = [defs, f'<text x="20" y="24" font-size="15" font-weight="600" fill="{TEXT}">Six implementations (two Mojo builds), one data set, one checksum check</text>']
+    rows = [50, 110, 170, 230, 290]
+    body.append(box(20, 160, 130, 70, "data/N/*.bin", "WKB records", TEXT2))
     for (name, color, _), y in zip(IMPLS, rows):
         body.append(box(200, y, 150, 50, name, "bench program", color))
-        body.append(arrow(150, 185, 198, y + 25))
+        body.append(arrow(150, 195, 198, y + 25))
     # Middle column: binding layers. Right column: engines.
-    body.append(box(400, 132, 150, 50, "geos crate", "Rust FFI", "#f47230"))
-    body.append(box(400, 202, 150, 50, "geos/ module", "Hare @symbol decls", "#00b894"))
-    body.append(box(600, 62, 140, 50, "geo 0.33", "pure Rust", "#257de0"))
-    body.append(box(600, 167, 140, 50, "libgeos_c 3.15", "C API over GEOS C++", TEXT2))
-    body.append(box(600, 272, 140, 50, "native/ module", "pure Hare", "#f2a600"))
-    body += [arrow(350, 87, 598, 87), arrow(350, 157, 398, 157), arrow(350, 227, 398, 227),
-             arrow(550, 157, 598, 186), arrow(550, 227, 598, 198), arrow(350, 297, 598, 297)]
-    body.append(f'<text x="20" y="352" font-size="12" fill="{TEXT2}">Each program prints impl, op, n, median ms, min ms and a checksum. run.sh compares every checksum with rust-geos.</text>')
-    return svg(760, 370, "".join(body))
+    body.append(box(400, 110, 150, 50, "geos crate", "Rust FFI", "#f47230"))
+    body.append(box(400, 170, 150, 50, "geos/ module", "Hare @symbol decls", "#00b894"))
+    body.append(box(600, 50, 140, 50, "geo 0.33", "pure Rust", "#257de0"))
+    body.append(box(600, 140, 140, 50, "libgeos_c 3.15", "C API over GEOS C++", TEXT2))
+    body.append(box(600, 230, 140, 50, "native/ module", "pure Hare", "#f2a600"))
+    body.append(box(600, 290, 140, 50, "mojo/native.mojo", "pure Mojo", "#ee7fac"))
+    body.append(f'<text x="275" y="362" font-size="11" fill="{TEXT2}" text-anchor="middle">+ mojo-unchecked: same code, bounds checks off</text>')
+    body += [arrow(350, 75, 598, 75), arrow(350, 135, 398, 135), arrow(350, 195, 398, 195),
+             arrow(550, 135, 598, 160), arrow(550, 195, 598, 172), arrow(350, 255, 598, 255),
+             arrow(350, 315, 598, 315)]
+    body.append(f'<text x="20" y="382" font-size="12" fill="{TEXT2}">Each program prints impl, op, n, median ms, min ms and a checksum. run.sh compares every checksum with rust-geos.</text>')
+    return svg(760, 400, "".join(body))
 
 
 def main():
@@ -198,9 +223,11 @@ def main():
     m = medians()
     # Self-check: every implementation has a result for every operation it supports.
     assert all((100000, op, i) in m for op in OPS for i in ("rust-geo", "rust-geos", "hare-geos")), "results.csv is incomplete"
+    assert all((100000, op, i) in m for op in OPS[:5] for i in ("hare-native", "mojo-native", "mojo-unchecked")), "native rows missing"
     (IMG / "architecture.svg").write_text(architecture())
     (IMG / "timings.svg").write_text(timings(m, 100000))
     (IMG / "ratios.svg").write_text(ratios(m, 100000))
+    (IMG / "mojo.svg").write_text(mojo(m, 100000))
     if len(sys.argv) > 1:
         (IMG / "sample-data.svg").write_text(sample(sys.argv[1]))
     print("wrote", ", ".join(sorted(p.name for p in IMG.glob("*.svg"))))

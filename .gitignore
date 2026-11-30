@@ -2,3 +2,5 @@
 /rust/target/
 /bench-hare
 /run.log
+/bench-mojo
+/bench-mojo-unchecked

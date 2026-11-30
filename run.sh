@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: ./run.sh [rounds] [reps] [n_polygons...]   (defaults: 3 10 10000 100000)
-# Builds all four implementations, generates data, runs every round,
+# Builds all six implementations, generates data, runs every round,
 # writes results.csv and exits non-zero if any checksum disagrees.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -12,13 +12,16 @@ POINTS=1000000
 # Arch's gcc links PIE by default; harec output is not position independent.
 LDFLAGS=-no-pie hare build -R -lgeos_c -o bench-hare cmd/bench
 RB=rust/target/release
+MOJO=${MOJO:-$HOME/mojo-env/bin/mojo}
+"$MOJO" build -I mojo -o bench-mojo mojo/bench.mojo
+"$MOJO" build -I mojo -D ASSERT=none -o bench-mojo-unchecked mojo/bench.mojo
 
 echo "round,impl,op,n,median_ms,min_ms,checksum" > results.csv
 for n in "${SIZES[@]}"; do
 	mkdir -p "data/$n"
 	[ -s "data/$n/polys.bin" ] || "$RB/gen" "$n" "$POINTS" "data/$n"
 	for r in $(seq "$ROUNDS"); do
-		for cmd in "$RB/bench geo" "$RB/bench geos" "./bench-hare geos" "./bench-hare native"; do
+		for cmd in "$RB/bench geo" "$RB/bench geos" "./bench-hare geos" "./bench-hare native" "./bench-mojo" "./bench-mojo-unchecked"; do
 			echo ">> n=$n round=$r $cmd" >&2
 			$cmd "data/$n" "$REPS" | sed "s/^/$r,/" >> results.csv
 		done
