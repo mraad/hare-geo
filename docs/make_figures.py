@@ -2,7 +2,7 @@
 """Draw the README figures as SVG. Standard library only.
 
 Usage: python3 docs/make_figures.py [data_dir]
-  Reads results.csv. Writes the timings, ratios, mojo and architecture SVGs.
+  Reads results.csv. Writes the timings, ratios, mojo, inko and architecture SVGs.
   With data_dir (for example data/10000), also writes docs/img/sample-data.svg.
 """
 import csv, math, statistics, struct, sys
@@ -11,11 +11,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 IMG = ROOT / "docs" / "img"
 
-# Categorical slots 1-7 of the reference palette (validated, light surface).
+# Categorical slots 1-8 of the reference palette (validated, light surface).
 IMPLS = [("rust-geo", "#257de0", "circle"), ("rust-geos", "#f47230", "square"),
          ("hare-geos", "#00b894", "diamond"), ("hare-native", "#f2a600", "triangle"),
          ("mojo-native", "#ee7fac", "tridown"), ("mojo-unchecked", "#008a17", "plus"),
-         ("mojo-simd", "#6a4ce2", "x")]
+         ("mojo-simd", "#6a4ce2", "x"), ("inko-native", "#ec4647", "ring")]
 OPS = ["load", "area", "centroid", "hull", "pip", "intersection", "buffer"]
 OP_LABEL = {"load": "load (WKB)", "area": "area", "centroid": "centroid", "hull": "convex hull",
             "pip": "point in polygon", "intersection": "intersection", "buffer": "buffer 0.1"}
@@ -41,6 +41,8 @@ def marker(shape, x, y, color, r=5.5):
         d = r * 1.3
         return f'<path d="M{x:.1f} {y - d:.1f}L{x + d:.1f} {y:.1f}L{x:.1f} {y + d:.1f}L{x - d:.1f} {y:.1f}Z" fill="{color}" {ring}/>'
     d = r * 1.25
+    if shape == "ring":
+        return f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r - 0.8}" fill="none" stroke="{color}" stroke-width="3"/>'
     if shape == "x":
         a = r * 0.95
         return (f'<path d="M{x - a:.1f} {y - a:.1f}L{x + a:.1f} {y + a:.1f}M{x + a:.1f} {y - a:.1f}L{x - a:.1f} {y + a:.1f}" '
@@ -81,19 +83,19 @@ def log_axis(x0, x1, lo, hi, y_top, y_bot, ticks):
 
 
 def timings(m, n):
-    w, left, right, top, row = 760, 130, 730, 70, 40
+    w, left, right, top, row = 760, 130, 730, 88, 40
     h = top + row * len(OPS) + 40
     sx, axis = log_axis(left, right, 1, 20000, top - 10, top + row * len(OPS),
                         [(1, "1 ms"), (10, "10 ms"), (100, "100 ms"), (1000, "1 s"), (10000, "10 s")])
     body = [f'<text x="20" y="24" font-size="15" font-weight="600" fill="{TEXT}">Time per full pass, N = {n:,} polygons (log scale, lower is better)</text>',
-            legend(20, 48, IMPLS), axis]
+            legend(20, 48, IMPLS[:4]), legend(20, 68, IMPLS[4:]), axis]
     for i, op in enumerate(OPS):
         yc = top + row * i + row / 2
         body.append(f'<text x="{left - 12}" y="{yc + 4}" font-size="12" fill="{TEXT}" text-anchor="end">{OP_LABEL[op]}</text>')
         for j, (name, color, shape) in enumerate(IMPLS):
             v = m.get((n, op, name))
             if v is not None:
-                body.append(marker(shape, sx(v), yc + (j - 3) * 5, color))
+                body.append(marker(shape, sx(v), yc + (j - 3.5) * 4.5, color))
     return svg(w, h, "".join(body))
 
 
@@ -141,6 +143,20 @@ def mojo(m, n):
     d, y = ratio_panel(y + 10, f"D. mojo-simd time ÷ rust-geo time (N = {n:,})",
                        rows("mojo-simd", "rust-geo"), "#6a4ce2", "x", 0.15, 6, ticks, "same speed")
     return svg(760, int(y), "".join(a + b + c + d))
+
+
+def inko(m, n):
+    """Inko against Rust geo, against safe Mojo and against GEOS."""
+    def rows(imp, ref):
+        return [(op, m[(n, op, imp)] / m[(n, op, ref)]) for op in OPS if (n, op, imp) in m]
+    ticks = [(0.1, "0.1×"), (0.2, "0.2×"), (0.5, "0.5×"), (1, "1×"), (2, "2×"), (5, "5×"), (10, "10×")]
+    a, y = ratio_panel(20, f"A. inko-native time ÷ rust-geo time (N = {n:,})",
+                       rows("inko-native", "rust-geo"), "#ec4647", "ring", 0.05, 25, ticks + [(20, "20×")], "same speed")
+    b, y = ratio_panel(y + 10, f"B. inko-native time ÷ mojo-native time (both with bounds checks, N = {n:,})",
+                       rows("inko-native", "mojo-native"), "#ec4647", "ring", 0.05, 25, ticks + [(20, "20×")], "same speed")
+    c, y = ratio_panel(y + 10, f"C. inko-native time ÷ GEOS time (rust-geos, N = {n:,})",
+                       rows("inko-native", "rust-geos"), "#ec4647", "ring", 0.05, 25, ticks + [(20, "20×")], "same speed")
+    return svg(760, int(y), "".join(a + b + c))
 
 
 def records(path):
@@ -204,12 +220,13 @@ def architecture():
     """Data file -> four benchmark programs -> their geometry engines."""
     defs = (f'<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">'
             f'<path d="M0 0L10 5L0 10Z" fill="{TEXT2}"/></marker></defs>')
-    body = [defs, f'<text x="20" y="24" font-size="15" font-weight="600" fill="{TEXT}">Seven implementations, one data set, one checksum check</text>']
-    rows = [50, 110, 170, 230, 290]
-    body.append(box(20, 160, 130, 70, "data/N/*.bin", "WKB records", TEXT2))
-    for (name, color, _), y in zip(IMPLS, rows):
+    body = [defs, f'<text x="20" y="24" font-size="15" font-weight="600" fill="{TEXT}">Eight implementations, one data set, one checksum check</text>']
+    rows = [50, 110, 170, 230, 290, 350]
+    body.append(box(20, 190, 130, 70, "data/N/*.bin", "WKB records", TEXT2))
+    boxes = [i for i in IMPLS if i[0] not in ("mojo-unchecked", "mojo-simd")]  # these share mojo-native's box
+    for (name, color, _), y in zip(boxes, rows):
         body.append(box(200, y, 150, 50, name, "bench program", color))
-        body.append(arrow(150, 195, 198, y + 25))
+        body.append(arrow(150, 225, 198, y + 25))
     # Middle column: binding layers. Right column: engines.
     body.append(box(400, 110, 150, 50, "geos crate", "Rust FFI", "#f47230"))
     body.append(box(400, 170, 150, 50, "geos/ module", "Hare @symbol decls", "#00b894"))
@@ -217,12 +234,14 @@ def architecture():
     body.append(box(600, 140, 140, 50, "libgeos_c 3.15", "C API over GEOS C++", TEXT2))
     body.append(box(600, 230, 140, 50, "native/ module", "pure Hare", "#f2a600"))
     body.append(box(600, 290, 140, 50, "mojo/native.mojo", "pure Mojo", "#ee7fac"))
-    body.append(f'<text x="275" y="362" font-size="11" fill="{TEXT2}" text-anchor="middle">+ mojo-unchecked (bounds checks off) and mojo-simd (SIMD area, point in polygon)</text>')
+    body.append(box(600, 350, 140, 50, "inko/src/native", "pure Inko", "#ec4647"))
+    body.append(arrow(350, 375, 598, 375))
+    body.append(f'<text x="275" y="422" font-size="11" fill="{TEXT2}" text-anchor="middle">+ mojo-unchecked (bounds checks off) and mojo-simd (SIMD area, point in polygon)</text>')
     body += [arrow(350, 75, 598, 75), arrow(350, 135, 398, 135), arrow(350, 195, 398, 195),
              arrow(550, 135, 598, 160), arrow(550, 195, 598, 172), arrow(350, 255, 598, 255),
              arrow(350, 315, 598, 315)]
-    body.append(f'<text x="20" y="382" font-size="12" fill="{TEXT2}">Each program prints impl, op, n, median ms, min ms and a checksum. run.sh compares every checksum with rust-geos.</text>')
-    return svg(760, 400, "".join(body))
+    body.append(f'<text x="20" y="442" font-size="12" fill="{TEXT2}">Each program prints impl, op, n, median ms, min ms and a checksum. run.sh compares every checksum with rust-geos.</text>')
+    return svg(760, 460, "".join(body))
 
 
 def main():
@@ -232,10 +251,12 @@ def main():
     assert all((100000, op, i) in m for op in OPS for i in ("rust-geo", "rust-geos", "hare-geos")), "results.csv is incomplete"
     assert all((100000, op, i) in m for op in OPS[:5] for i in ("hare-native", "mojo-native", "mojo-unchecked")), "native rows missing"
     assert all((100000, op, "mojo-simd") in m for op in ("area", "pip")), "mojo-simd rows missing"
+    assert all((100000, op, "inko-native") in m for op in OPS[:5]), "inko-native rows missing"
     (IMG / "architecture.svg").write_text(architecture())
     (IMG / "timings.svg").write_text(timings(m, 100000))
     (IMG / "ratios.svg").write_text(ratios(m, 100000))
     (IMG / "mojo.svg").write_text(mojo(m, 100000))
+    (IMG / "inko.svg").write_text(inko(m, 100000))
     if len(sys.argv) > 1:
         (IMG / "sample-data.svg").write_text(sample(sys.argv[1]))
     print("wrote", ", ".join(sorted(p.name for p in IMG.glob("*.svg"))))

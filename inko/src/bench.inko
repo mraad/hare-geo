@@ -1,0 +1,136 @@
+# bench <data_dir> <reps>
+# Prints CSV rows: impl,op,n,median_ms,min_ms,checksum
+import native (Point, area, centroid, contains, hull_area, parse_point, parse_polygon)
+import std.endian.little
+import std.env
+import std.fs.file (ReadOnlyFile)
+import std.stdio (Stdout)
+import std.time (Instant)
+
+let WARMUP = 2
+let IMP = 'inko-native'
+
+# Splits a file of [u32 LE length][WKB] records into byte arrays.
+fn records(path: String) -> Array[ByteArray] {
+  let file = ReadOnlyFile.new(path.to_path).or_panic
+  let buf = ByteArray.new
+  let out = []
+  let mut i = 0
+
+  let _ = file.read_all(buf).or_panic
+
+  while i < buf.size {
+    let n = little.read_i32(buf, at: i)
+
+    out.push(buf.slice(start: i + 4, end: (i + 4) + n).to_byte_array)
+    i += 4 + n
+  }
+
+  out
+}
+
+fn load(wkb: ref Array[ByteArray]) -> Array[Array[Float]] {
+  let out = Array.with_capacity(wkb.size)
+
+  for w in wkb.iter { out.push(parse_polygon(w).or_panic) }
+
+  out
+}
+
+fn ms3(nanos: Int) -> Float {
+  ((nanos.to_float / 1000.0) + 0.5).floor / 1000.0
+}
+
+fn bench(out: mut Stdout, n: Int, op: String, reps: Int, run: fn -> Float) {
+  let mut w = 0
+
+  while w < WARMUP {
+    let _ = run.call
+    w += 1
+  }
+
+  let times = Array.with_capacity(reps)
+  let mut sum = 0.0
+  let mut r = 0
+
+  while r < reps {
+    let start = Instant.new
+
+    sum = run.call
+    times.push(start.elapsed.to_nanos)
+    r += 1
+  }
+
+  times.sort
+
+  let median = ms3(times.get(reps / 2).or_panic)
+  let min = ms3(times.get(0).or_panic)
+
+  out.print('${IMP},${op},${n},${median},${min},${sum}')
+}
+
+type async Main {
+  fn async main {
+    let args = env.arguments
+    let dir = args.get(0).or_panic
+    let reps = Int.parse(args.get(1).or_panic, base: 10).get
+    let wkb = records('${dir}/polys.bin')
+    let pwkb = records('${dir}/points.bin')
+    let polys = load(wkb)
+    let pts: Array[Point] = Array.with_capacity(pwkb.size)
+
+    for w in pwkb.iter { pts.push(parse_point(w).or_panic) }
+
+    let n = polys.size
+    let per = pts.size / n
+    let out = Stdout.new
+
+    bench(out, n, 'load', reps, fn { load(wkb).size.to_float })
+    bench(out, n, 'area', reps, fn {
+      let mut s = 0.0
+
+      for p in polys.iter { s += area(p) }
+
+      s
+    })
+    bench(out, n, 'centroid', reps, fn {
+      let mut s = 0.0
+
+      for p in polys.iter {
+        let c = centroid(p)
+
+        s += c.x + c.y
+      }
+
+      s
+    })
+    bench(out, n, 'hull', reps, fn {
+      let mut s = 0.0
+
+      for p in polys.iter { s += hull_area(p) }
+
+      s
+    })
+    bench(out, n, 'pip', reps, fn {
+      let mut k = 0
+      let mut i = 0
+
+      while i < n {
+        let p = polys.get(i).or_panic
+        let mut j = i * per
+
+        while j < ((i + 1) * per) {
+          let q = pts.get(j).or_panic
+
+          if contains(p, q.x, q.y) { k += 1 }
+
+          j += 1
+        }
+
+        i += 1
+      }
+
+      k.to_float
+    })
+  }
+}

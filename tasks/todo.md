@@ -21,3 +21,10 @@
 - [x] area_simd, contains_simd in mojo/native.mojo; tests vs scalar
 - [x] W sweep (2, 4, 8, 16); W=8 area, W=4 pip
 - [x] bench rows, full run, README, figures
+
+# Inko (inko-native)
+
+- [x] Build Inko 0.21.1 with LLVM 21 (no llvm18 on Arch ARM)
+- [x] inko/src/native.inko, inko/test/test_native.inko (5 tests pass)
+- [x] inko/src/bench.inko; add to run.sh
+- [x] Full run (8 implementations), README, docs/index.html, figures

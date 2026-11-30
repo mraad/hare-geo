@@ -1,0 +1,74 @@
+import native (area, centroid, contains, hull_area, parse_point, parse_polygon)
+import std.endian.little
+import std.test (Tests)
+
+fn square -> Array[Float] {
+  [0.0, 0.0, 2.0, 0.0, 2.0, 2.0, 0.0, 2.0, 0.0, 0.0]
+}
+
+fn triangle -> Array[Float] {
+  [0.0, 0.0, 3.0, 0.0, 0.0, 3.0, 0.0, 0.0]
+}
+
+# L-shape: 2x2 square minus its top-right 1x1 quadrant.
+fn lshape -> Array[Float] {
+  [0.0, 0.0, 2.0, 0.0, 2.0, 1.0, 1.0, 1.0, 1.0, 2.0, 0.0, 2.0, 0.0, 0.0]
+}
+
+fn pub tests(t: mut Tests) {
+  t.test('area of known shapes', fn (t) {
+    t.equal(area(square), 4.0)
+    t.equal(area(triangle), 4.5)
+    t.equal(area(lshape), 3.0)
+  })
+
+  t.test('centroid of known shapes', fn (t) {
+    let c = centroid(square)
+
+    t.equal(c.x, 1.0)
+    t.equal(c.y, 1.0)
+
+    let c = centroid(triangle)
+
+    t.equal(c.x, 1.0)
+    t.equal(c.y, 1.0)
+
+    let c = centroid(lshape)
+
+    t.true((c.x - (5.0 / 6.0)).absolute < 0.000000000001)
+    t.true((c.y - (5.0 / 6.0)).absolute < 0.000000000001)
+  })
+
+  t.test('convex hull area', fn (t) {
+    t.equal(hull_area(square), 4.0)
+    t.equal(hull_area(lshape), 3.5) # the hull cuts the notch diagonally
+  })
+
+  t.test('point in polygon', fn (t) {
+    t.true(contains(lshape, 0.5, 0.5))
+    t.true(contains(lshape, 0.5, 1.5))
+    t.false(contains(lshape, 1.5, 1.5)) # inside the notch
+    t.false(contains(square, 3.0, 1.0))
+  })
+
+  t.test('WKB round trip and errors', fn (t) {
+    let b = ByteArray.filled(with: 0, times: 13 + (16 * 5))
+
+    b.set(0, 1)
+    little.write_i32(3, into: b, at: 1)
+    little.write_i32(1, into: b, at: 5)
+    little.write_i32(5, into: b, at: 9)
+
+    let sq = square
+    let mut i = 0
+
+    for v in sq.iter {
+      little.write_i64(v.to_bits, into: b, at: 13 + (8 * i))
+      i += 1
+    }
+
+    t.equal(area(parse_polygon(b).or_panic), 4.0)
+    t.true(parse_polygon(b.slice(start: 0, end: 20).to_byte_array).error?)
+    t.true(parse_point(b).error?)
+  })
+}
