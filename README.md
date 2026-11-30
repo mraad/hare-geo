@@ -25,7 +25,7 @@ The main results:
 2. The Rust `geo` crate is faster than GEOS for most operations. GEOS is faster only for buffer.
 3. Native Hare code takes 1.0× to 2.3× the Rust time for simple floating-point loops, and 6.5× to 12× for generic or byte-level code.
 4. Native Mojo code with the default bounds checks takes 1.1× to 1.3× the Rust time for four of five operations. Area takes 2.9×.
-5. Without bounds checks, native Mojo is faster than Rust for area, centroid and point in polygon (0.58× to 0.81× the Rust time).
+5. Without bounds checks, native Mojo is faster than Rust for area, centroid and point in polygon (0.58× to 0.81× the Rust time). The cause is less work for each vertex, not faster code. No safe Mojo loop form removes the bounds checks.
 6. Native Mojo is faster than GEOS for load, centroid, convex hull and point in polygon.
 
 ![Six implementations read the same data. Two use GEOS through a binding. One uses geo. One uses native Hare. Two use native Mojo.](docs/img/architecture.svg)
@@ -219,15 +219,33 @@ These loops use only floating-point arithmetic on a slice. qbe makes direct code
 
 - With bounds checks, Mojo takes 1.1× to 1.3× the Rust time for four operations. Area takes 2.9×.
 - The tight index loops (area, centroid, point in polygon) read `p[i]` to `p[i + 3]` in each step. The optimizer does not remove the checks in these loops.
-- Without bounds checks, Mojo is faster than Rust for area, centroid and point in polygon.
+- Without bounds checks, Mojo is faster than Rust for area, centroid and point in polygon. See "Why `mojo-unchecked` is faster than Rust" below.
 - Rust `geo` is safe without this cost. Its loops use iterators, and the compiler removes the checks.
 - Load does not change, because the WKB reader already uses `unsafe_` pointer reads after one length check (section 14.2).
 - Convex hull is near Rust. The `Comparable` trait lets the sort inline the comparison. Hare's sort uses a function pointer and takes 6.5× the Rust time.
 
-The experiment does not isolate why `mojo-unchecked` is faster than Rust. Possible causes:
+#### Why `mojo-unchecked` is faster than Rust
 
-- Mojo compiles for the host CPU. The Rust build uses the generic aarch64 target.
-- The `geo` algorithms are general. For example, the `geo` centroid accepts each geometry type.
+- **Not the CPU target.** A Rust build with `RUSTFLAGS="-C target-cpu=native"` runs at the same speed as the generic build: area 2.86 ms against 2.85 ms, point in polygon 71.3 ms against 70.9 ms.
+- **The algorithms are different.** The `geo` area function shifts each coordinate by the first coordinate to decrease rounding errors. This adds two subtractions for each vertex. The Mojo and Hare area functions do not shift. The `geo` centroid and point-in-polygon functions also accept all geometry types and test boundary cases.
+- Thus the `mojo-unchecked` lead measures less work for each vertex. It does not show that Mojo makes faster code than Rust.
+
+#### Safe loop shapes do not remove the bounds checks
+
+`mojo/variants.mojo` tests six forms of the area loop. All forms use the default build, with bounds checks on. Time for one area pass at N = 100,000 (best of 12):
+
+| Loop form | Safe | Time (ms) |
+|---|:-:|---:|
+| `while i + 3 < len(p)` with `p[i]` (the port) | ✔ | 8.29 |
+| `for i in range(0, n - 3, 2)` with the length in a variable | ✔ | 8.44 |
+| `for v in p` (element iteration, no index) | ✔ | 10.13 |
+| Index a `Span` of the list | ✔ | 8.40 |
+| Unsigned (`UInt`) indices | ✔ | 8.08 |
+| `p.unsafe_get(i)` | — | 2.35 |
+
+- No safe form removes the cost of the bounds checks in Mojo 1.2.
+- `unsafe_get` gives the same speed as `mojo-unchecked` (2.40 ms). The loop condition `i + 3 < len(p)` keeps each read in bounds. Thus `unsafe_get` in a small, checked loop is the practical method for hot loops.
+- Rust gets this result in safe code. The `geo` loops use iterators, and the compiler removes the checks.
 
 ### 8.7 Native Mojo is faster than GEOS for simple operations
 
@@ -247,7 +265,7 @@ The experiment does not isolate why `mojo-unchecked` is faster than Rust. Possib
 
 - A Hare binding to GEOS is small (approximately 170 lines) and fast. Use it for geometry work in Hare.
 - A larger native Hare port is not recommended. It is slower than GEOS and `geo`. It does not have their robust overlay, buffer and predicate algorithms.
-- Native Mojo code is close to Rust `geo` with the default safety checks. It is faster than Rust in tight loops without bounds checks. The Mojo port has 108 lines of code without blank lines, in Python syntax.
+- Native Mojo code is close to Rust `geo` with the default safety checks. Without bounds checks it is faster than Rust in tight loops, because its algorithms do less work for each vertex. The Mojo port has 108 lines of code without blank lines, in Python syntax.
 - Mojo is the better native language for this work than Hare. The LLVM backend, inlined generics and `unsafe_` pointer reads remove the Hare slowdowns.
 - For overlay and buffer, use GEOS or Rust `geo`. The experiment does not port these algorithms.
 - For the best speed with full safety, use Rust `geo`.
@@ -440,6 +458,7 @@ To prevent this error, set `LDFLAGS=-no-pie` for each `hare build` or `hare test
 | `mojo/native.mojo` | Native Mojo port: WKB read, area, centroid, convex hull, point in polygon. |
 | `mojo/test_native.mojo` | Tests for the native Mojo port. |
 | `mojo/bench.mojo` | Mojo benchmark program for `mojo-native` and `mojo-unchecked`. |
+| `mojo/variants.mojo` | Six forms of the Mojo area loop, timed with bounds checks on. |
 | `run.sh` | Builds, generates data, runs all implementations, compares checksums. |
 | `results.csv` | Raw results from the run in section 7. |
 | `docs/make_figures.py` | Draws the figures in `docs/img/`. |
@@ -447,7 +466,7 @@ To prevent this error, set `LDFLAGS=-no-pie` for each `hare build` or `hare test
 ## 12. Limits
 
 - **Compiler difference.** Hare uses qbe. Rust uses LLVM. The Hare native comparison measures the compiler as much as the language. Mojo and Rust both use LLVM.
-- **CPU target.** Mojo compiles for the host CPU by default. The Rust build uses the generic aarch64 target. This can give Mojo a small advantage.
+- **CPU target.** Mojo compiles for the host CPU by default. The Rust build uses the generic aarch64 target. A test with a Rust build for the host CPU showed no change in speed (section 8.6).
 - **Mojo safety.** `mojo-unchecked` removes the bounds checks. It is not safe code. It shows the cost of the checks only.
 - **Virtual machine.** OrbStack cannot pin a process to one CPU. The method uses medians to decrease the effect of noise.
 - **Synthetic data.** Real data has holes, multipolygons and very different vertex counts. The results can be different for real data.
