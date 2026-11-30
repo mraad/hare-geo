@@ -1,0 +1,4 @@
+/data/
+/rust/target/
+/bench-hare
+/run.log

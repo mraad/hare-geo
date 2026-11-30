@@ -1,0 +1,12 @@
+[package]
+name = "geobench"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+geo = "0.33"
+geos = "11.3"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
