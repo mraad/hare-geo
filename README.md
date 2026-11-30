@@ -359,3 +359,7 @@ To prevent this error, set `LDFLAGS=-no-pie` for each `hare build` or `hare test
 - **Synthetic data.** Real data has holes, multipolygons and very different vertex counts. The results can be different for real data.
 - **Not measured.** Spatial index joins (GEOS STRtree and `rstar`), multithreading and memory use.
 - **Versions.** Hare is not at version 1.0. The language and standard library can change.
+
+## 13. License
+
+This project uses the MIT License. See [`LICENSE`](LICENSE).
